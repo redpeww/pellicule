@@ -10,6 +10,7 @@ import unittest
 import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -94,6 +95,26 @@ class Updates(Base):
         self.assertEqual(p.load_ytdlp().V, "2.0")
         self.assertEqual(sorted(x.name for x in p.LIB.iterdir()), ["certifi-2.0", "yt-dlp-2.0"])
         self.assertFalse(p.refresh(force=True))
+
+    def test_damaged_engine_repairs_itself(self):
+        self.patch("fetch", PyPI())
+        p.refresh()
+        broken = p.installed("yt-dlp") / "yt_dlp/__init__.py"
+        for damage in (lambda: broken.write_text("ceci n'est pas ( du Python"), broken.unlink):
+            damage()
+            self.assertEqual(p.load_ytdlp().V, "1.0")
+
+    def test_install_command_replaces_files(self):
+        self.patch("fetch", PyPI())
+        self.patch("ffmpeg_works", lambda: False)
+        engine = SimpleNamespace(version=SimpleNamespace(__version__="1.0"))
+        self.patch("load_ytdlp", lambda repair=True: engine)
+        p.main(["install"])
+        extra = p.installed("yt-dlp") / "reste"
+        extra.touch()
+        self.assertEqual(p.main(["install"]), 0)
+        self.assertFalse(extra.exists())
+        self.assertIn("Moteur prêt", self.out.getvalue())
 
     def test_no_check_when_recent_check_when_old(self):
         pypi = self.patch("fetch", PyPI())
@@ -197,6 +218,19 @@ class Download(Base):
         self.assertTrue((p.KEPT / "Film.mp4").is_file())
         self.assertIn("app Fichiers", self.out.getvalue())
 
+    def test_same_title_is_not_overwritten(self):
+        self.fake_fetch("Film")
+        self.on_iphone(mock.Mock(side_effect=OSError(28, "No space left on device")))
+        p.main(["get", "ids:abcdefghijk,ABCDEFGHIJK"])
+        self.assertEqual(sorted(x.name for x in p.KEPT.iterdir()), ["Film 2.mp4", "Film.mp4"])
+        self.assertIn("Plus assez de place", self.out.getvalue())
+
+    def test_unexpected_error_does_not_stop_the_others(self):
+        self.fake_fetch("Film")
+        self.patch("store", mock.Mock(side_effect=[OSError(28, "No space left on device"), True]))
+        self.assertEqual(p.main(["get", "ids:abcdefghijk,ABCDEFGHIJK"]), 1)
+        self.assertIn("1 enregistrée(s), 1 à revoir", self.out.getvalue())
+
     def test_playlist_and_nonsense(self):
         for text, expected in (("https://youtube.com/playlist?list=PL1", "playlist"), ("salut", "Aucune")):
             with self.assertRaisesRegex(p.Problem, expected):
@@ -241,11 +275,15 @@ class Details(Base):
                              ("Sign in to confirm your age", "limite d'âge"),
                              ("Join this channel to get access to members-only content", "membres"),
                              ("[Errno 28] No space left on device", "place"),
-                             ("The read operation timed out", "Connexion"),
+                             ("The read operation timed out", "connexion"),
                              ("Requested format is not available", "YouTube a changé"),
                              ("The uploader has not made this video available in your country", "pays"),
                              ("HTTP Error 403: Forbidden", "YouTube a changé"),
-                             ("Unable to connect to proxy: 403 Forbidden", "Connexion"),
+                             ("Unable to connect to proxy: 403 Forbidden", "connexion"),
+                             ("ERROR: [youtube] aqz-KE-bpKQ: Unable to download API page: [Errno 8] "
+                              "nodename nor servname provided, or not known", "Pas de connexion"),
+                             ("[Errno 51] Network is unreachable", "Pas de connexion"),
+                             ("ERROR: [youtube] a-429-cdefg: Private video", "privée"),
                              ("Video unavailable", "introuvable"),
                              ("This content isn't available, try again later", "une heure"),
                              ("ERROR: current version is broken", "inattendue"),

@@ -13,12 +13,12 @@ Ensuite : copie un lien dans YouTube, touche **Coller**, puis **Télécharger da
 
 | Fichier | Rôle |
 | --- | --- |
-| `docs/index.html`, `app.js`, `style.css` | L'interface. Elle ne contacte aucun serveur, sauf pour les miniatures YouTube. |
+| `docs/index.html`, `app.js`, `style.css` | L'interface. Elle ne contacte aucun serveur, sauf YouTube pour les titres et les miniatures. |
 | `docs/pellicule.py` | Le moteur, exécuté par a-Shell sur l'iPhone. |
 
 iOS interdit à une page web de télécharger depuis YouTube et d'écrire dans Photos. Le bouton ouvre donc un lien `ashell:` qui lance le moteur dans a-Shell. Le moteur récupère l'image (H.264) et le son (AAC) avec [yt-dlp](https://github.com/yt-dlp/yt-dlp), les assemble sans perte avec ffmpeg, puis les range dans Photos.
 
-yt-dlp vient de PyPI, sa signature SHA-256 est vérifiée, et il se met à jour tous les trois jours ou après un échec.
+yt-dlp vient de PyPI. L'empreinte SHA-256 publiée par PyPI est vérifiée pour écarter un fichier abîmé. Il se met à jour tous les trois jours et après un échec. `pellicule.py` est repris sur le site à chaque envoi depuis l'interface.
 
 ## Limites
 

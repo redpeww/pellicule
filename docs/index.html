@@ -5,7 +5,7 @@
 <title>Pellicule</title>
 <meta name="description" content="Colle un lien YouTube, la vidéo arrive dans Photos.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://i.ytimg.com; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://i.ytimg.com; style-src 'self'; script-src 'self'; connect-src 'self' https://www.youtube.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -23,16 +23,19 @@
 <noscript>Pellicule a besoin de JavaScript.</noscript>
 
 <main id="setup" class="screen" hidden>
-  <h1>Prépare Pellicule</h1>
+  <header>
+    <h1>Prépare Pellicule</h1>
+    <button type="button" class="link" data-action="help">Aide</button>
+  </header>
   <p class="lead">Trois étapes, une seule fois. Compte cinq minutes, surtout pour le téléchargement d'a-Shell.</p>
 
   <ol class="steps">
     <li id="step-home">
       <h2>Mets Pellicule sur l'écran d'accueil</h2>
       <div class="body">
-        <p>Dans Safari, touche <strong>Partager</strong>
+        <p>En bas de Safari, touche <strong>•••</strong> puis <strong>Partager</strong>
           <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M7 11H5v10h14V11h-2"/></svg>,
-          puis <strong>Sur l'écran d'accueil</strong>. Rouvre ensuite Pellicule depuis sa nouvelle icône.</p>
+          puis <strong>Sur l'écran d'accueil</strong>. Si tu ne vois pas •••, le bouton Partager est directement dans la barre. Rouvre ensuite Pellicule depuis sa nouvelle icône.</p>
         <button type="button" class="link" data-action="skip-home">Continuer sans l'icône</button>
       </div>
     </li>
@@ -47,10 +50,12 @@
     <li id="step-engine">
       <h2>Installe le moteur</h2>
       <div class="body">
-        <p>a-Shell s'ouvre et travaille environ 30 secondes. Quand iOS demande l'accès à Photos, touche <strong>Autoriser</strong>.</p>
+        <p>a-Shell s'ouvre et travaille environ 30 secondes. Quand iOS demande l'accès à Photos, touche <strong>Autoriser</strong>. Reviens ici une fois que tu lis « Moteur prêt ».</p>
         <button type="button" class="button" data-action="install">Installer le moteur</button>
+        <p class="install-notice" role="status"></p>
         <p class="after">a-Shell affiche « Moteur prêt » ?</p>
         <button type="button" class="link" data-action="ready">Oui, c'est prêt</button>
+        <p class="after">Sinon, vérifie ta connexion et touche encore « Installer le moteur ».</p>
       </div>
     </li>
   </ol>
@@ -97,6 +102,7 @@
 
   <h2>Pendant un téléchargement</h2>
   <p>Reste dans a-Shell jusqu'à « Terminé » : iOS met en pause les apps que tu quittes. Si ça s'interrompt, relance le même lien, il reprend où il s'était arrêté.</p>
+  <p>Attends « Terminé » avant d'envoyer autre chose. Pour plusieurs vidéos, colle tous les liens puis envoie-les d'un coup.</p>
 
   <h2>Télécharger depuis le menu Partager</h2>
   <ol>
@@ -110,8 +116,9 @@
   <p>Dans YouTube : <strong>Partager</strong>, <strong>Plus</strong>, <strong>Pellicule</strong>.</p>
 
   <h2>Ça ne marche plus</h2>
-  <p>YouTube change souvent. Le moteur se met à jour seul tous les trois jours et après chaque échec. Tu peux aussi le réinstaller ici.</p>
+  <p>YouTube change souvent. Le moteur se met à jour seul, régulièrement et après chaque échec. Si rien n'y fait, réinstalle-le.</p>
   <button type="button" class="button quiet" data-action="install">Réinstaller le moteur</button>
+  <p class="install-notice" role="status"></p>
   <button type="button" class="link" data-action="restart">Refaire toute l'installation</button>
 
   <h2>Limites</h2>

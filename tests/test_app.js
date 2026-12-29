@@ -6,12 +6,16 @@ const fs = require('node:fs'), http = require('node:http'), path = require('node
 const ROOT = path.join(__dirname, '..', 'docs');
 const SHOTS = process.argv[2];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+let silent = false; // réseau qui ne répond jamais
 const server = http.createServer((request, reply) => {
+  if (silent) return;
   const file = path.join(ROOT, request.url.replace(/^\/pellicule\/?/, '').split('?')[0] || 'index.html');
   if (!file.startsWith(ROOT) || !fs.existsSync(file)) return reply.writeHead(404).end();
   reply.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'text/plain' }).end(fs.readFileSync(file));
 });
 const THUMB = (n) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="hsl(${n} 35% 38%)"/><circle cx="230" cy="70" r="34" fill="hsl(${n + 40} 60% 70%)"/><path d="M0 180 110 80l90 100z" fill="hsl(${n} 40% 24%)"/></svg>`;
+
+const TITLES = { 'aqz-KE-bpKQ': 'Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film', '-abcDEF_123': 'Un Short filmé à la verticale' };
 
 // Ce que fait a-Shell avec un lien ashell: (SceneDelegate.swift)
 const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '')).split('\n');
@@ -23,14 +27,20 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   const errors = [];
 
   async function open(device, options = {}, memory) {
-    const context = await browser.newContext({ ...devices[device], ...options, serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'] });
+    const context = await browser.newContext({ ...devices[device], serviceWorkers: 'block', ...options, permissions: ['clipboard-read', 'clipboard-write'] });
     if (memory) await context.addInitScript((m) => { if (!localStorage.pellicule) localStorage.pellicule = JSON.stringify(m); }, memory);
     await context.route('https://i.ytimg.com/**', (route) => {
       const id = route.request().url().split('/')[4];
       return route.fulfill({ contentType: 'image/svg+xml', body: THUMB([...id].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360) });
     });
+    await context.route('https://www.youtube.com/oembed**', (route) => {
+      const title = TITLES[new URL(route.request().url()).searchParams.get('url').slice(-11)];
+      return title ? route.fulfill({ json: { title }, headers: { 'access-control-allow-origin': '*' } })
+        : route.fulfill({ status: 403, body: 'Forbidden', headers: { 'access-control-allow-origin': '*' } });
+    });
     const page = await context.newPage();
-    page.on('console', (m) => m.type() === 'error' && !/ashell/.test(m.text()) && errors.push(m.text()));
+    await page.clock.install();
+    page.on('console', (m) => m.type() === 'error' && !/ashell|403/.test(m.text()) && errors.push(m.text()));
     page.on('pageerror', (e) => errors.push(e.message));
     // Chromium n'ouvre pas ashell: ; on note le lien demandé.
     const cdp = await context.newCDPSession(page);
@@ -45,6 +55,13 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
     for (let i = 0; i < 40 && !page.opened.length; i++) await page.waitForTimeout(50);
     return page.opened.pop();
   };
+  // iOS cache la page quand a-Shell passe devant, puis la montre au retour.
+  const leaveAndReturn = (page) => page.evaluate(() => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+  });
   const ready = { ready: true, home: true, ashell: true };
 
   // 1. Première ouverture, dans l'ordre
@@ -58,10 +75,14 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.getByRole('button', { name: 'Installer le moteur' }).click();
   const install = await opened(page);
   assert.deepEqual(ashellLines(install), [
-    `curl -fsSL ${base}pellicule.py -o ~/Documents/pellicule.py`,
+    `curl -fsL ${base}pellicule.py -o ~/Documents/pellicule.py`,
     'python3 ~/Documents/pellicule.py install',
   ]);
+  await page.getByText('touche «\u00a0Ouvrir').first().waitFor();
   await shot(page, '3-moteur');
+  await leaveAndReturn(page);
+  assert.equal(await page.locator('#step-engine .install-notice').textContent(), '');
+  await page.reload(); // iOS recharge souvent la page au retour
   await page.getByRole('button', { name: "Oui, c'est prêt" }).click();
   await shot(page, '4-vide');
   assert.ok(await page.locator('#go').isDisabled());
@@ -75,6 +96,7 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.evaluate(() => navigator.clipboard.writeText('https://youtu.be/aqz-KE-bpKQ?si=x'));
   await page.getByRole('button', { name: 'Coller' }).click();
   await page.locator('.frame:not(.blank)').waitFor();
+  await page.getByText('1 ▸ Big Buck Bunny').waitFor();
   await page.waitForTimeout(150);
   await shot(page, '5-un-lien');
   await page.evaluate(() => navigator.clipboard.writeText('https://youtube.com/shorts/-abcDEF_123'));
@@ -85,13 +107,26 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await shot(page, '6-deux-liens');
   await page.locator('#go').click();
   const get = await opened(page);
-  assert.deepEqual(ashellLines(get), ['python3 ~/Documents/pellicule.py get -q 720 ids:aqz-KE-bpKQ,-abcDEF_123']);
+  assert.deepEqual(ashellLines(get), [
+    `curl -fsL ${base}pellicule.py -o ~/Documents/pellicule.py`,
+    'python3 ~/Documents/pellicule.py get -q 720 ids:aqz-KE-bpKQ,-abcDEF_123',
+  ]);
+  // Tant que a-Shell n'est pas ouvert, les liens restent là
+  assert.equal(await page.locator('.frame:not(.blank)').count(), 2);
+  await leaveAndReturn(page);
   assert.equal(await page.locator('#links').inputValue(), '');
   assert.equal(await page.locator('#history li').count(), 2);
   await shot(page, '7-envoye');
 
-  // 4. a-Shell absent : on le dit
-  await page.getByText('a-Shell ne s’est pas ouvert').waitFor({ timeout: 6000 });
+  // 4. Au retour, pas de fausse alerte. a-Shell absent : on le dit, sans perdre le lien
+  await page.clock.fastForward(9000);
+  assert.match(await page.locator('#notice').textContent(), /^Envoyé/);
+  await page.locator('#links').fill('https://youtu.be/privee_1234');
+  await page.getByText('Vidéo privée ou introuvable').waitFor();
+  await page.locator('#go').click();
+  await page.clock.fastForward(9000);
+  await page.getByText('Vérifie que a-Shell mini est installé').waitFor();
+  assert.equal(await page.locator('.frame:not(.blank)').count(), 1);
 
   // 5. Mémoire, reprise, retrait, erreurs
   await page.reload();
@@ -109,7 +144,16 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   assert.equal(await page.locator('#shortcut-command').textContent(), 'python3 ~/Documents/pellicule.py get ""');
   await shot(page, '9-aide');
 
-  // 7. Mode sombre, petit écran, texte agrandi : rien ne déborde
+  // 7. Hors ligne ou réseau muet : l'app s'ouvre quand même
+  page = await open('iPhone 15', { serviceWorkers: 'allow' }, ready);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(async () => (await (await caches.open('pellicule-1')).keys()).length >= 7);
+  silent = true;
+  await page.goto(base, { timeout: 15000, waitUntil: 'domcontentloaded' });
+  await page.locator('#app').waitFor({ timeout: 8000 });
+  silent = false;
+
+  // 8. Mode sombre, petit écran, texte agrandi : rien ne déborde
   for (const [device, options, name] of [['iPhone 15', { colorScheme: 'dark' }, 'sombre'], ['iPhone SE', {}, 'petit'], ['iPhone 15 Pro Max', {}, 'grand'], ['iPhone 15 landscape', {}, 'paysage']]) {
     page = await open(device, options, ready);
     await page.locator('#links').fill('https://youtu.be/aqz-KE-bpKQ');
@@ -118,10 +162,13 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
     if (name === 'petit') await page.evaluate(() => { document.documentElement.style.fontSize = '150%'; });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(overflow <= 0, `${name} déborde de ${overflow}px`);
+    const { x, width } = await page.locator('.frame').boundingBox();
+    assert.ok(x >= 0 && x + width <= page.viewportSize().width, `${name} : vignette coupée`);
   }
 
   assert.deepEqual(errors, []);
   await browser.close();
+  server.closeAllConnections();
   server.close();
   console.log('Interface : tout est bon.');
   if (process.env.PRINT_LINKS) console.log(JSON.stringify({ install, get }));

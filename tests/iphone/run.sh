@@ -11,7 +11,8 @@ cp docs/pellicule.py "$work/essai_photos/"
 ffmpeg -v error -f lavfi -i testsrc2=s=1080x1920:r=30:d=3 -f lavfi -i sine=440:d=3 \
   -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart "$work/essai_photos/essai.mp4"
 
-python3 "$work/testbed" clone --app "$work/essai_photos" "$work/banc"
+python3 "$work/testbed" clone "$work/banc"
+cp -R "$work/essai_photos" "$work/banc/iOSTestbed/app/"
 plist="$work/banc/iOSTestbed/iOSTestbed-Info.plist"
 plutil -insert NSPhotoLibraryAddUsageDescription -string "Test" "$plist"
 plutil -insert NSPhotoLibraryUsageDescription -string "Test" "$plist"
@@ -22,11 +23,11 @@ found = [(r, d) for r, ds in json.load(sys.stdin)["devices"].items() if "iOS" in
 runtime, phone = max(found, key=lambda x: [int(n) for n in x[0].rsplit("iOS-", 1)[1].split("-")])
 print(phone["udid"], phone["name"], runtime.rsplit(".", 1)[1], sep="|")')
 IFS='|' read -r udid name runtime <<< "$device"
-echo "Simulateur : $name ($runtime)"
+echo "Simulateur : $name ($runtime)"  # sans version, Xcode prend la plus récente : la même
 xcrun simctl boot "$udid" || true
 xcrun simctl bootstatus "$udid" -b
 
-run() { python3 "$work/banc" run --simulator "$name,OS=$(echo "${runtime#iOS-}" | tr - .)" -- essai_photos "$@"; }
+run() { python3 "$work/banc" run --simulator "$name" -- essai_photos "$@"; }
 run --installe
 xcrun simctl privacy "$udid" grant photos org.python.iOSTestbed
 xcrun simctl privacy "$udid" grant photos-add org.python.iOSTestbed

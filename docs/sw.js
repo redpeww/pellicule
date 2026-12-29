@@ -1,5 +1,6 @@
-// Réseau d'abord (pour recevoir les mises à jour), copie locale si hors ligne.
+// Réseau d'abord, pour recevoir les mises à jour. Copie locale si le réseau échoue ou traîne.
 const CACHE = 'pellicule-1';
+const PATIENCE = 3000;
 const FILES = ['./', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
@@ -11,10 +12,15 @@ self.addEventListener('activate', (event) => {
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== location.origin || url.pathname.endsWith('.py')) return;
-  event.respondWith(fetch(event.request).then((reply) => {
-    if (reply.ok) { const copy = reply.clone(); event.waitUntil(caches.open(CACHE).then((c) => c.put(event.request, copy))); }
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== location.origin || url.pathname.endsWith('.py')) return;
+  const online = fetch(request).then(async (reply) => {
+    if (reply.ok) await (await caches.open(CACHE)).put(request, reply.clone());
     return reply;
-  }).catch(async () => (await caches.match(event.request, { ignoreSearch: true })) || Response.error()));
+  });
+  event.waitUntil(online.catch(() => {}));
+  const saved = () => caches.match(request, { ignoreSearch: true });
+  const slow = new Promise((done) => setTimeout(done, PATIENCE)).then(saved);
+  event.respondWith(Promise.race([online, slow.then((copy) => copy || online)]).catch(async () => (await saved()) || Response.error()));
 });

@@ -30,6 +30,7 @@ LIB = HOME / "moteur"
 TMP = HOME / "en-cours"
 KEPT = HOME / "videos"
 STATE = HOME / "etat.json"
+APP = os.environ.get("APPNAME") or "a-Shell mini"
 
 PACKAGES = ("certifi", "yt-dlp")
 UPDATE_EVERY = 3 * 24 * 3600
@@ -133,7 +134,7 @@ def fetch(url, timeout=30):
             error = exc
             if not isinstance(getattr(exc, "reason", exc), ssl.SSLError):
                 break
-    raise Problem(f"Pas de connexion à {urllib.parse.urlsplit(url).hostname} ({error}).")
+    raise Problem(explain(error)[0])
 
 
 def load_state():
@@ -166,15 +167,15 @@ def python_allows(spec):
     return True
 
 
-def update_package(name):
-    """Installe la dernière version depuis PyPI. Renvoie True si elle a changé."""
+def update_package(name, again=False):
+    """Installe la dernière version depuis PyPI. Renvoie True si quelque chose a changé."""
     meta = json.loads(fetch(f"https://pypi.org/pypi/{name}/json"))
     version = meta["info"]["version"]
     if not python_allows(meta["info"].get("requires_python")):
         raise Problem("Ta version d'a-Shell est trop ancienne. Mets-la à jour dans l'App Store.")
     current = installed(name)
     target = LIB / f"{name}-{version}"
-    if current == target:
+    if current == target and not again:
         return False
     wheel = next((f for f in meta["urls"] if f["filename"].endswith("-none-any.whl")), None)
     if not wheel or not wheel["url"].startswith("https://files.pythonhosted.org/"):
@@ -198,30 +199,33 @@ def update_package(name):
     return True
 
 
-def update_all():
-    changed = [name for name in PACKAGES if update_package(name)]
+def update_all(again=False):
+    changed = [name for name in PACKAGES if update_package(name, again)]
     save_state({**load_state(), "verifie": time.time()})
     return bool(changed)
 
 
-def refresh(force=False):
-    """Met à jour si besoin. Une panne réseau ne bloque pas un moteur déjà installé."""
-    ready = all(installed(name) for name in PACKAGES)
+def refresh(force=False, again=False):
+    """Met à jour si besoin. Une panne réseau ne bloque pas un moteur déjà installé.
+
+    again=True remplace tous les fichiers, même à version égale (réparation).
+    """
+    ready = all(installed(name) for name in PACKAGES) and not again
     age = time.time() - load_state().get("verifie", 0)
     if ready and not force and 0 <= age < UPDATE_EVERY:
         return False
     live("Mise à jour du moteur…" if ready else "Installation du moteur…")
     try:
-        return update_all()
+        return update_all(again)
     except Exception as exc:
         if ready:
             return False
-        raise exc if isinstance(exc, Problem) else Problem(f"Installation impossible : {exc}")
+        raise exc if isinstance(exc, Problem) else Problem(explain(exc)[0])
     finally:
         live("")
 
 
-def load_ytdlp():
+def load_ytdlp(repair=True):
     """Charge la version installée de yt-dlp, même après une mise à jour en cours de route."""
     for name in [m for m in sys.modules if m.split(".")[0] in ("yt_dlp", "certifi")]:
         del sys.modules[name]
@@ -229,8 +233,13 @@ def load_ytdlp():
     sys.path[:0] = [str(path) for path in map(installed, PACKAGES) if path]
     try:
         import yt_dlp
-    except ImportError as exc:
-        raise Problem(f"Moteur absent ou abîmé ({exc}). Touche « Réinstaller le moteur ».")
+        if not yt_dlp.__file__:  # dossier présent mais vidé
+            raise ImportError("yt_dlp incomplet")
+    except Exception:  # fichiers abîmés : on les remplace, une fois
+        if not repair:
+            raise Problem("Le moteur ne démarre pas. Mets a-Shell à jour dans l'App Store.")
+        refresh(force=True, again=True)
+        return load_ytdlp(repair=False)
     return yt_dlp
 
 
@@ -242,7 +251,7 @@ def load_ytdlp():
 EXPLANATIONS = (
     (r"requested format|no video formats|unable to extract|http error 403",
      "YouTube a changé quelque chose. Réessaie demain : le moteur se met à jour seul.", True),
-    (r"try again later|429|too many requests",
+    (r"try again later|\b429\b|too many requests",
      "YouTube limite ta connexion pour l'instant. Réessaie dans une heure.", True),
     (r"private video", "Vidéo privée : son auteur ne la partage pas.", False),
     (r"members-only|join this channel|available to this channel's members",
@@ -259,17 +268,20 @@ EXPLANATIONS = (
     (r"ffmpeg", "L'assemblage image et son a échoué.", False),
     (r"not a bot", "YouTube se méfie de ta connexion. Passe du Wi-Fi à la 4G/5G "
      "(ou l'inverse), puis réessaie.", True),
-    (r"timed out|unable to connect|resolve|network is|connection|ssl",
-     "Connexion internet instable. Relance : ça reprendra où ça s'est arrêté.", True),
+    (r"timed out|unable to connect|resolve|nodename|name or service|getaddrinfo|unreachable"
+     r"|network is|connection|offline|incompleteread|bytes read|\bssl|certificate",
+     "Pas de connexion internet, ou connexion instable. Relance le même lien : il reprendra "
+     "où il s'était arrêté.", True),
 )
 
 
 def explain(error):
     text = re.sub(r"\033\[[0-9;]*m", "", str(error))
+    text = re.sub(r"^ERROR:\s*|\[[\w:+-]+\] [\w-]{11}: ", "", text)  # l'identifiant n'est pas un indice
     for pattern, message, retry in EXPLANATIONS:
         if re.search(pattern, text, re.I | re.M):
             return message, retry
-    return "Erreur inattendue : " + shorten(re.sub(r"^ERROR:\s*", "", text), 200), True
+    return "Erreur inattendue : " + shorten(text, 200), True
 
 
 class Quiet:
@@ -410,7 +422,7 @@ def on_ios():
 
 class Photos:
     ADD_ONLY, VIDEO = 1, 2
-    DENIED = ("iOS refuse l'accès à Photos. Va dans Réglages › Apps › a-Shell › Photos "
+    DENIED = (f"iOS refuse l'accès à Photos. Va dans Réglages › Apps › {APP} › Photos "
               "et choisis « Ajout de photos uniquement ».")
 
     def __init__(self):
@@ -461,17 +473,38 @@ class Photos:
         self.alive.append((invoke, descriptor, block))
         return c.addressof(block)
 
+    def silent_block(self, signature):
+        """Bloc qui ne fait rien, dans une mémoire jamais libérée.
+
+        iOS peut l'appeler après la fin de Python : il ne doit donc rien appeler en Python.
+        """
+        c, size = self.c, self.c.sizeof
+        self.system.malloc.restype, self.system.malloc.argtypes = c.c_void_p, [c.c_size_t]
+        text = self.system.malloc(len(signature) + 1)
+        c.memmove(text, signature + b"\0", len(signature) + 1)
+        descriptor = self.Descriptor.from_address(self.system.malloc(size(self.Descriptor)))
+        descriptor.reserved, descriptor.size = 0, size(self.Block)
+        c.c_void_p.from_address(c.addressof(descriptor) + 2 * size(c.c_ulong)).value = text
+        block = self.Block.from_address(self.system.malloc(size(self.Block)))
+        block.isa = c.addressof(c.c_void_p.in_dll(self.system, "_NSConcreteGlobalBlock"))
+        block.flags, block.reserved = (1 << 28) | (1 << 30), 0
+        block.invoke = c.cast(self.system.getpid, c.c_void_p).value
+        block.descriptor = c.pointer(descriptor)
+        return c.addressof(block)
+
     def status(self):
         return self.send(self.cls("PHPhotoLibrary"), "authorizationStatusForAccessLevel:",
                          self.ADD_ONLY, returns=self.c.c_long, types=[self.c.c_long])
 
-    def authorize(self, timeout=180):
+    def request(self):
         c = self.c
+        self.send(self.cls("PHPhotoLibrary"), "requestAuthorizationForAccessLevel:handler:",
+                  self.ADD_ONLY, self.silent_block(b"v16@?0q8"), types=[c.c_long, c.c_void_p])
+
+    def authorize(self, timeout=180):
         if self.status() == 0:
             say("iOS demande l'accès à Photos : touche « Autoriser ».", YELLOW)
-            handler = self.block(lambda _status: None, b"v16@?0q8", c.c_long)
-            self.send(self.cls("PHPhotoLibrary"), "requestAuthorizationForAccessLevel:handler:",
-                      self.ADD_ONLY, handler, types=[c.c_long, c.c_void_p])
+            self.request()
             limit = time.time() + timeout
             while self.status() == 0 and time.time() < limit:
                 time.sleep(0.3)
@@ -521,6 +554,15 @@ class Photos:
             self.objc.objc_autoreleasePoolPop(pool)
 
 
+def free_path(folder, name):
+    """Chemin libre : deux vidéos de même titre ne s'écrasent pas."""
+    path, number = folder / name, 2
+    while path.exists():
+        path = folder / f"{Path(name).stem} {number}{Path(name).suffix}"
+        number += 1
+    return path
+
+
 def file_name(title):
     clean = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title)
     return re.sub(r"\s+", " ", clean).strip(" .")[:80] or "video"
@@ -536,14 +578,16 @@ def store(path, title):
             Photos().save(path, name)
             say("✓ Enregistrée dans Photos", GREEN)
             return True
-        except Exception as exc:
+        except Problem as exc:
             reason = str(exc)
+        except Exception as exc:
+            reason = explain(exc)[0]
     KEPT.mkdir(parents=True, exist_ok=True)
-    target = KEPT / name
+    target = free_path(KEPT, name)
     shutil.move(str(path), str(target))
     say(reason, RED)
-    say(f"La vidéo est gardée dans l'app Fichiers : Sur mon iPhone › a-Shell › "
-        f"{KEPT.parent.name} › {KEPT.name} › {name}")
+    say(f"La vidéo est gardée dans l'app Fichiers : Sur mon iPhone › {APP} › "
+        f"{KEPT.parent.name} › {KEPT.name} › {target.name}")
     return False
 
 
@@ -576,12 +620,14 @@ def ffmpeg_works():
 def cmd_install():
     say("Pellicule — préparation", BOLD)
     say("Environ 30 secondes, une seule fois.", DIM)
-    refresh(force=True)
-    engine = load_ytdlp()
+    refresh(force=True, again=True)
+    engine = load_ytdlp(repair=False)
     say(f"✓ Moteur yt-dlp {engine.version.__version__}", GREEN)
-    if not ffmpeg_works():
-        raise Problem("ffmpeg ne répond pas. Mets a-Shell à jour dans l'App Store.")
-    say("✓ Assemblage image et son", GREEN)
+    if ffmpeg_works():
+        say("✓ Assemblage image et son", GREEN)
+    else:
+        say("? ffmpeg ne répond pas. Si un téléchargement échoue à l'assemblage, "
+            f"mets {APP} à jour dans l'App Store.", YELLOW)
     if on_ios():
         Photos().authorize()
         say("✓ Accès à Photos", GREEN)
@@ -615,9 +661,9 @@ def cmd_get(text, quality):
             else:
                 failed += 1
             shutil.rmtree(path.parent, ignore_errors=True)
-        except Problem as exc:
+        except Exception as exc:
             failed += 1
-            say(f"✗ {exc}", RED)
+            say(f"✗ {exc if isinstance(exc, Problem) else explain(exc)[0]}", RED)
         say()
     if failed:
         say(f"{saved} enregistrée(s), {failed} à revoir.", BOLD)
@@ -638,7 +684,8 @@ def main(argv):
         quality = int(value)
         del args[position:position + 2]
     command = args.pop(0) if args else "ask"
-    shell("hideKeyboard" if command != "ask" else "true")
+    if command != "ask":
+        shell("hideKeyboard")
     if command == "install":
         return cmd_install()
     if command == "update":
@@ -659,3 +706,6 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         say("Arrêté. Relance le même lien pour reprendre.", YELLOW)
         sys.exit(130)
+    except Exception as unexpected:
+        say(f"✗ {explain(unexpected)[0]}", RED)
+        sys.exit(1)
