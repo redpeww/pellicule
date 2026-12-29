@@ -75,8 +75,8 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.getByRole('button', { name: 'Installer le moteur' }).click();
   const install = await opened(page);
   assert.deepEqual(ashellLines(install), [
-    `curl -fsL ${base}pellicule.py -o ~/Documents/pellicule.py`,
-    'python3 ~/Documents/pellicule.py install',
+    `curl -fsSL --connect-timeout 10 -m 60 ${base}pellicule.py -o ~/Documents/pellicule.py`,
+    `python3 ~/Documents/pellicule.py install ${base}pellicule.py`,
   ]);
   await page.getByText('touche «\u00a0Ouvrir').first().waitFor();
   await shot(page, '3-moteur');
@@ -107,10 +107,7 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await shot(page, '6-deux-liens');
   await page.locator('#go').click();
   const get = await opened(page);
-  assert.deepEqual(ashellLines(get), [
-    `curl -fsL ${base}pellicule.py -o ~/Documents/pellicule.py`,
-    'python3 ~/Documents/pellicule.py get -q 720 ids:aqz-KE-bpKQ,-abcDEF_123',
-  ]);
+  assert.deepEqual(ashellLines(get), ['python3 ~/Documents/pellicule.py get -q 720 ids:aqz-KE-bpKQ,-abcDEF_123']);
   // Tant que a-Shell n'est pas ouvert, les liens restent là
   assert.equal(await page.locator('.frame:not(.blank)').count(), 2);
   await leaveAndReturn(page);
@@ -126,12 +123,21 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.locator('#go').click();
   await page.clock.fastForward(9000);
   await page.getByText('Vérifie que a-Shell mini est installé').waitFor();
+  // Partir vérifier dans l'App Store n'est pas un envoi réussi
+  await leaveAndReturn(page);
+  assert.match(await page.locator('#notice').textContent(), /^Si a-Shell/);
   assert.equal(await page.locator('.frame:not(.blank)').count(), 1);
+  // « Annuler » dans la question d'iOS, ajout d'un lien, détour par YouTube : rien ne se perd
+  await page.locator('#go').click();
+  await page.locator('#links').fill('https://youtu.be/privee_1234 https://youtu.be/aqz-KE-bpKQ');
+  await leaveAndReturn(page);
+  assert.equal(await page.locator('.frame:not(.blank)').count(), 2);
+  assert.ok(await page.locator('#notice').isHidden());
 
   // 5. Mémoire, reprise, retrait, erreurs
   await page.reload();
   assert.ok(await page.locator('[value="720"]').isChecked());
-  await page.getByRole('button', { name: 'Reprendre' }).first().click();
+  await page.getByRole('button', { name: /^Reprendre : Big Buck/ }).first().click();
   assert.equal(await page.locator('.frame:not(.blank)').count(), 1);
   await page.getByRole('button', { name: 'Retirer la vidéo 1' }).click();
   assert.ok(await page.locator('#go').isDisabled());

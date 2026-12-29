@@ -4,7 +4,7 @@ Colle un lien YouTube sur ton iPhone, la vidéo arrive dans Photos. Sans ordinat
 
 ## Installation
 
-1. Sur l'iPhone, ouvre l'adresse du site dans **Safari**, puis **Partager › Sur l'écran d'accueil**.
+1. Sur l'iPhone, ouvre l'adresse du site dans **Safari**, touche **•••** puis **Partager** (ou directement **Partager**), puis **Sur l'écran d'accueil**.
 2. Ouvre Pellicule depuis sa nouvelle icône et suis les deux étapes restantes : installer l'app gratuite **a-Shell mini**, puis toucher **Installer le moteur**.
 
 Ensuite : copie un lien dans YouTube, touche **Coller**, puis **Télécharger dans Photos**.
@@ -18,7 +18,11 @@ Ensuite : copie un lien dans YouTube, touche **Coller**, puis **Télécharger da
 
 iOS interdit à une page web de télécharger depuis YouTube et d'écrire dans Photos. Le bouton ouvre donc un lien `ashell:` qui lance le moteur dans a-Shell. Le moteur récupère l'image (H.264) et le son (AAC) avec [yt-dlp](https://github.com/yt-dlp/yt-dlp), les assemble sans perte avec ffmpeg, puis les range dans Photos.
 
-yt-dlp vient de PyPI. L'empreinte SHA-256 publiée par PyPI est vérifiée pour écarter un fichier abîmé. Il se met à jour tous les trois jours et après un échec. `pellicule.py` est repris sur le site à chaque envoi depuis l'interface.
+yt-dlp vient de PyPI. L'empreinte SHA-256 publiée par PyPI est vérifiée pour écarter un fichier abîmé. Il se met à jour tous les trois jours et après un échec. `pellicule.py` se remplace lui-même au même rythme par la version du site, après avoir vérifié qu'elle est complète.
+
+## État
+
+L'interface, le téléchargement et l'assemblage sont testés. L'enregistrement dans Photos n'a pas encore été essayé : son test sur iPhone simulé (`tests/iphone/run.sh`) est écrit mais attend une première exécution sur un Mac. L'essai complet sur un vrai iPhone reste aussi à faire.
 
 ## Limites
 

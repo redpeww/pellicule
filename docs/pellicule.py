@@ -4,7 +4,7 @@
 Tourne dans a-Shell ou a-Shell mini. Aucun serveur : l'iPhone parle directement
 à YouTube, assemble l'image et le son, puis enregistre la vidéo dans Photos.
 
-    python3 pellicule.py install            prépare le moteur (une seule fois)
+    python3 pellicule.py install [ADRESSE]  prépare le moteur (une seule fois)
     python3 pellicule.py get [-q 720] LIENS télécharge un ou plusieurs liens
     python3 pellicule.py update             met à jour yt-dlp
     python3 pellicule.py                    demande un lien
@@ -30,7 +30,7 @@ LIB = HOME / "moteur"
 TMP = HOME / "en-cours"
 KEPT = HOME / "videos"
 STATE = HOME / "etat.json"
-APP = os.environ.get("APPNAME") or "a-Shell mini"
+APP = os.environ.get("APPNAME", "a-Shell-mini").replace("-mini", " mini")  # nom affiché par iOS
 
 PACKAGES = ("certifi", "yt-dlp")
 UPDATE_EVERY = 3 * 24 * 3600
@@ -199,7 +199,32 @@ def update_package(name, again=False):
     return True
 
 
+def update_self():
+    """Remplace ce fichier par la version en ligne, d'un coup et seulement si elle est complète.
+
+    La nouvelle version sert au prochain lancement.
+    """
+    source, me = load_state().get("source") or "", Path(__file__).resolve()
+    if not re.match(r"https://|http://localhost:", source):
+        return False
+    data = fetch(source, timeout=15)
+    if data == me.read_bytes():
+        return False
+    compile(data, "pellicule.py", "exec")
+    if not data.rstrip().endswith(b"# fin de pellicule.py"):
+        raise ValueError("fichier incomplet")
+    fresh = me.with_suffix(".nouveau")
+    fresh.write_bytes(data)
+    fresh.replace(me)
+    return True
+
+
 def update_all(again=False):
+    try:
+        if update_self():
+            save_state({**load_state(), "relancer": True})
+    except Exception:
+        pass  # la version en place continue de marcher
     changed = [name for name in PACKAGES if update_package(name, again)]
     save_state({**load_state(), "verifie": time.time()})
     return bool(changed)
@@ -270,8 +295,8 @@ EXPLANATIONS = (
      "(ou l'inverse), puis réessaie.", True),
     (r"timed out|unable to connect|resolve|nodename|name or service|getaddrinfo|unreachable"
      r"|network is|connection|offline|incompleteread|bytes read|\bssl|certificate",
-     "Pas de connexion internet, ou connexion instable. Relance le même lien : il reprendra "
-     "où il s'était arrêté.", True),
+     "Pas de connexion internet, ou connexion instable. Vérifie le réseau et recommence : "
+     "un téléchargement interrompu reprend où il s'était arrêté.", True),
 )
 
 
@@ -617,7 +642,9 @@ def ffmpeg_works():
         return False
 
 
-def cmd_install():
+def cmd_install(source=""):
+    if source:
+        save_state({**load_state(), "source": source})
     say("Pellicule — préparation", BOLD)
     say("Environ 30 secondes, une seule fois.", DIM)
     refresh(force=True, again=True)
@@ -650,6 +677,7 @@ def cmd_get(text, quality):
             " Pour une playlist, ouvre une vidéo et copie son lien." if "list=" in text else ""))
     clean_leftovers()
     refresh()
+    save_state({**load_state(), "relancer": False})
     saved = failed = 0
     for number, video_id in enumerate(ids, 1):
         if len(ids) > 1:
@@ -667,6 +695,8 @@ def cmd_get(text, quality):
         say()
     if failed:
         say(f"{saved} enregistrée(s), {failed} à revoir.", BOLD)
+        if load_state().get("relancer"):
+            say("Pellicule vient de se mettre à jour : relance les vidéos à revoir.", YELLOW)
         return 1
     say("Terminé." if saved == 1 else f"Terminé : {saved} vidéos.", BOLD)
     shell("openurl photos-redirect://")
@@ -687,7 +717,7 @@ def main(argv):
     if command != "ask":
         shell("hideKeyboard")
     if command == "install":
-        return cmd_install()
+        return cmd_install(*args[:1])
     if command == "update":
         return cmd_update()
     if command == "get":
@@ -709,3 +739,5 @@ if __name__ == "__main__":
     except Exception as unexpected:
         say(f"✗ {explain(unexpected)[0]}", RED)
         sys.exit(1)
+
+# fin de pellicule.py

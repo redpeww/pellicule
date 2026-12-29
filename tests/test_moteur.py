@@ -116,6 +116,33 @@ class Updates(Base):
         self.assertFalse(extra.exists())
         self.assertIn("Moteur prêt", self.out.getvalue())
 
+    def test_replaces_itself_only_with_a_complete_file(self):
+        me = p.HOME / "pellicule.py"
+        me.parent.mkdir(parents=True)
+        current = (ROOT / "docs/pellicule.py").read_bytes()
+        me.write_bytes(current)
+        self.patch("__file__", str(me))
+        p.save_state({"source": "https://exemple.github.io/pellicule/pellicule.py"})
+        cuts = [current[:n] for n in (0, 900, len(current) // 2, len(current) - 30)]
+        for data in (*cuts, b"<html>404</html>", p.Problem("hors ligne")):
+            self.patch("fetch", mock.Mock(side_effect=[data] if isinstance(data, bytes) else data))
+            with self.assertRaises(Exception):
+                p.update_self()
+            self.assertEqual(me.read_bytes(), current)
+        newer = current.replace(b'VERSION = "1.0.0"', b'VERSION = "1.0.1"')
+        self.patch("fetch", lambda url, timeout=0: newer if "exemple" in url else PyPI()(url))
+        p.refresh()
+        self.assertEqual(me.read_bytes(), newer)
+        self.assertTrue(p.load_state()["relancer"])
+        self.assertFalse(p.update_self())
+
+    def test_ignores_an_unsafe_source(self):
+        fetch = self.patch("fetch", mock.Mock())
+        for source in ("", "http://exemple.com/x.py", "file:///etc/passwd"):
+            p.save_state({"source": source})
+            self.assertFalse(p.update_self())
+        fetch.assert_not_called()
+
     def test_no_check_when_recent_check_when_old(self):
         pypi = self.patch("fetch", PyPI())
         p.refresh()
