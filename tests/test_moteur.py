@@ -1,0 +1,257 @@
+"""Tests hors ligne du moteur : python3 -m unittest discover tests"""
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+import zipfile
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+os.environ.update(PELLICULE_HOME=tempfile.mkdtemp(), PELLICULE_PAUSE="0")
+sys.path.insert(0, str(ROOT / "docs"))
+import pellicule as p  # noqa: E402
+
+VIDEO = "abcdefghijk"
+
+
+def wheel(name, version):
+    package = name.replace("-", "_")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr(f"{package}/__init__.py", f"V = '{version}'\n")
+    return buffer.getvalue()
+
+
+class PyPI:
+    """Faux PyPI, avec une version par paquet."""
+
+    def __init__(self, version="1.0", python=">=3.11", damaged=False):
+        self.version, self.python, self.damaged, self.calls = version, python, damaged, 0
+
+    def __call__(self, url, timeout=0):
+        self.calls += 1
+        name = url.split("/")[4 if "pypi.org" in url else 3]
+        data = wheel(name, self.version)
+        if url.startswith("https://files.pythonhosted.org/"):
+            return data + b"x" * self.damaged
+        return json.dumps({
+            "info": {"version": self.version, "requires_python": self.python},
+            "urls": [{"filename": "a.tar.gz", "url": "https://files.pythonhosted.org/no"},
+                     {"filename": "a-py3-none-any.whl", "url": f"https://files.pythonhosted.org/{name}",
+                      "digests": {"sha256": hashlib.sha256(data).hexdigest()}}]}).encode()
+
+
+def mp4(*kinds):
+    return b"".join((8 + 4).to_bytes(4, "big") + k + b"data" for k in kinds)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name) / "Pellicule"
+        for name, value in dict(HOME=home, LIB=home / "moteur", TMP=home / "en-cours",
+                                KEPT=home / "videos", STATE=home / "etat.json").items():
+            patcher = mock.patch.object(p, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.out = io.StringIO()
+        capture = redirect_stdout(self.out)
+        capture.__enter__()
+        self.addCleanup(capture.__exit__, None, None, None)
+
+    def patch(self, name, value):
+        patcher = mock.patch.object(p, name, value)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+
+class Links(unittest.TestCase):
+    def test_shared_cases(self):
+        for text, expected in json.loads((ROOT / "tests/liens.json").read_text()):
+            with self.subTest(text):
+                self.assertEqual(p.video_ids(text), expected)
+
+    def test_ids_from_the_app(self):
+        self.assertEqual(p.video_ids("ids:-abcDEF_123,abcdefghijk,abcdefghijk,;rm -rf ~"),
+                         ["-abcDEF_123", VIDEO])
+
+
+class Updates(Base):
+    def test_install_then_update_then_reload(self):
+        self.patch("fetch", PyPI("1.0"))
+        self.assertTrue(p.refresh())
+        self.assertEqual(p.load_ytdlp().V, "1.0")
+        self.patch("fetch", PyPI("2.0"))
+        self.assertTrue(p.refresh(force=True))
+        self.assertEqual(p.load_ytdlp().V, "2.0")
+        self.assertEqual(sorted(x.name for x in p.LIB.iterdir()), ["certifi-2.0", "yt-dlp-2.0"])
+        self.assertFalse(p.refresh(force=True))
+
+    def test_no_check_when_recent_check_when_old(self):
+        pypi = self.patch("fetch", PyPI())
+        p.refresh()
+        before = pypi.calls
+        p.refresh()
+        self.assertEqual(pypi.calls, before)
+        p.save_state({**p.load_state(), "verifie": time.time() - p.UPDATE_EVERY - 1})
+        p.refresh()
+        self.assertGreater(pypi.calls, before)
+
+    def test_offline_keeps_working_engine(self):
+        self.patch("fetch", PyPI())
+        p.refresh()
+        self.patch("fetch", mock.Mock(side_effect=p.Problem("hors ligne")))
+        self.assertFalse(p.refresh(force=True))
+        self.assertEqual(p.load_ytdlp().V, "1.0")
+
+    def test_offline_first_install_explains(self):
+        self.patch("fetch", mock.Mock(side_effect=p.Problem("hors ligne")))
+        with self.assertRaisesRegex(p.Problem, "hors ligne"):
+            p.refresh()
+
+    def test_damaged_file_is_refused(self):
+        self.patch("fetch", PyPI(damaged=True))
+        with self.assertRaisesRegex(p.Problem, "abîmé"):
+            p.refresh()
+        self.assertIsNone(p.installed("certifi"))
+
+    def test_python_too_old(self):
+        self.patch("fetch", PyPI(python=">=3.99"))
+        with self.assertRaisesRegex(p.Problem, "a-Shell est trop ancienne"):
+            p.refresh()
+
+    def test_corrupt_state_is_repaired(self):
+        self.patch("fetch", PyPI())
+        p.HOME.mkdir(parents=True)
+        p.STATE.write_text("{cassé")
+        self.assertTrue(p.refresh())
+
+
+class Download(Base):
+    def setUp(self):
+        super().setUp()
+        self.patch("refresh", mock.Mock(return_value=False))
+        self.patch("load_ytdlp", mock.Mock())
+
+    def fake_fetch(self, *outcomes):
+        def run(_engine, video_id, quality, clients, shown):
+            outcome = outcomes[min(run.calls, len(outcomes) - 1)]
+            run.calls += 1
+            if isinstance(outcome, Exception):
+                raise outcome
+            folder = p.TMP / video_id
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "v.mp4").write_bytes(mp4(b"ftyp", b"moov", b"mdat"))
+            return folder / "v.mp4", outcome
+        run.calls = 0
+        return self.patch("fetch_video", run)
+
+    def on_iphone(self, save):
+        self.patch("on_ios", lambda: True)
+        self.shell = self.patch("shell", mock.Mock())
+        self.patch("Photos", lambda: mock.Mock(save=save))
+
+    def test_saves_and_opens_photos(self):
+        self.fake_fetch("Mon/film : 1")
+        save = mock.Mock()
+        self.on_iphone(save)
+        self.assertEqual(p.main(["get", "-q", "720", f"ids:{VIDEO}"]), 0)
+        self.assertEqual(save.call_args.args[1], "Mon film 1.mp4")
+        self.shell.assert_called_with("openurl photos-redirect://")
+        self.assertEqual(list(p.TMP.iterdir()), [])
+
+    def test_rescue_updates_then_succeeds(self):
+        run = self.fake_fetch(Exception("HTTP Error 403: Forbidden"), "Film")
+        self.on_iphone(mock.Mock())
+        self.assertEqual(p.main(["get", f"ids:{VIDEO}"]), 0)
+        self.assertEqual(run.calls, 2)
+        p.refresh.assert_called_with(force=True)
+
+    def test_private_video_is_not_retried(self):
+        run = self.fake_fetch(Exception("ERROR: [youtube] x: Private video. Sign in"))
+        self.on_iphone(mock.Mock())
+        self.assertEqual(p.main(["get", f"ids:{VIDEO}"]), 1)
+        self.assertEqual(run.calls, 1)
+        self.assertIn("Vidéo privée", self.out.getvalue())
+
+    def test_one_failure_does_not_stop_the_others(self):
+        self.fake_fetch(p.Problem("C'est un direct"), "Film")
+        save = mock.Mock()
+        self.on_iphone(save)
+        self.assertEqual(p.main(["get", "ids:abcdefghijk,ABCDEFGHIJK"]), 1)
+        self.assertEqual(save.call_count, 1)
+        self.assertIn("1 enregistrée(s), 1 à revoir", self.out.getvalue())
+
+    def test_refused_by_photos_keeps_the_file(self):
+        self.fake_fetch("Film")
+        self.on_iphone(mock.Mock(side_effect=p.Problem(p.Photos.DENIED)))
+        self.assertEqual(p.main(["get", f"ids:{VIDEO}"]), 1)
+        self.assertTrue((p.KEPT / "Film.mp4").is_file())
+        self.assertIn("app Fichiers", self.out.getvalue())
+
+    def test_playlist_and_nonsense(self):
+        for text, expected in (("https://youtube.com/playlist?list=PL1", "playlist"), ("salut", "Aucune")):
+            with self.assertRaisesRegex(p.Problem, expected):
+                p.main(["get", text])
+        with self.assertRaisesRegex(p.Problem, "Qualité inconnue"):
+            p.main(["get", "-q", "9000", f"ids:{VIDEO}"])
+
+    def test_old_leftovers_are_removed(self):
+        for name, age in (("vieux", p.STALE_AFTER + 9), ("recent", 0)):
+            (p.TMP / name).mkdir(parents=True)
+            os.utime(p.TMP / name, (time.time() - age,) * 2)
+        p.clean_leftovers()
+        self.assertEqual([x.name for x in p.TMP.iterdir()], ["recent"])
+
+
+class Details(Base):
+    def test_mp4_check(self):
+        path = Path(tempfile.mkdtemp()) / "x.mp4"
+        for data, expected in ((mp4(b"ftyp", b"moov", b"mdat"), True), (mp4(b"ftyp", b"mdat"), False),
+                               (mp4(b"ftyp", b"moov", b"mdat")[:-2], False), (b"", False)):
+            path.write_bytes(data)
+            self.assertEqual(p.is_mp4(path), expected)
+
+    def test_progress_covers_picture_and_sound(self):
+        ratios = []
+        bar = p.Progress(1000)
+        bar.draw = lambda ratio, speed=None: ratios.append(ratio)
+        for status, size in (("downloading", 450), ("finished", 900), ("downloading", 50)):
+            bar.shown = 0
+            bar({"status": status, "downloaded_bytes": size, "total_bytes": size})
+        self.assertEqual(ratios, [0.45, 0.95])
+
+    def test_lines_fit_a_small_iphone(self):
+        import re
+        with mock.patch.object(p, "width", lambda: 38):
+            p.Progress.draw(1.0, 123.4e6)
+        line = re.sub(r"\033\[[0-9;]*[mK]|\r", "", self.out.getvalue())
+        self.assertLess(len(line), 38)
+
+    def test_every_explanation_is_reachable(self):
+        for error, words in (("Sign in to confirm you’re not a bot", "4G/5G"),
+                             ("Sign in to confirm your age", "limite d'âge"),
+                             ("Join this channel to get access to members-only content", "membres"),
+                             ("[Errno 28] No space left on device", "place"),
+                             ("The read operation timed out", "Connexion"),
+                             ("Requested format is not available", "YouTube a changé"),
+                             ("The uploader has not made this video available in your country", "pays"),
+                             ("HTTP Error 403: Forbidden", "YouTube a changé"),
+                             ("Unable to connect to proxy: 403 Forbidden", "Connexion"),
+                             ("Video unavailable", "introuvable"),
+                             ("This content isn't available, try again later", "une heure"),
+                             ("ERROR: current version is broken", "inattendue"),
+                             ("Video unavailable. This video has been removed", "supprimée")):
+            self.assertIn(words, p.explain(error)[0], error)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,22 @@
+[
+  ["https://www.youtube.com/watch?v=aqz-KE-bpKQ", ["aqz-KE-bpKQ"]],
+  ["https://youtu.be/aqz-KE-bpKQ?si=AbCdEfGhIjKlMnOp", ["aqz-KE-bpKQ"]],
+  ["https://m.youtube.com/watch?app=desktop&v=aqz-KE-bpKQ&t=42s", ["aqz-KE-bpKQ"]],
+  ["https://music.youtube.com/watch?v=aqz-KE-bpKQ&list=RDAMVM", ["aqz-KE-bpKQ"]],
+  ["https://youtube.com/shorts/-abcDEF_123?feature=share", ["-abcDEF_123"]],
+  ["https://www.youtube.com/live/abcdefghijk", ["abcdefghijk"]],
+  ["https://www.youtube-nocookie.com/embed/abcdefghijk", ["abcdefghijk"]],
+  ["Regarde ça : https://youtu.be/abcdefghijk, c'est top", ["abcdefghijk"]],
+  ["https://youtu.be/abcdefghijk\nhttps://youtu.be/ABCDEFGHIJK\nhttps://youtu.be/abcdefghijk", ["abcdefghijk", "ABCDEFGHIJK"]],
+  ["https://youtu.be/abcdefghijkhttps://youtu.be/ABCDEFGHIJK", ["ABCDEFGHIJK"]],
+  ["https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabcdefghijk%26t%3D1", ["abcdefghijk"]],
+  ["https://www.youtube.com/attribution_link?u=%2Fwatch%3Fv%3Dabcdefghijk%26feature%3Dshare", ["abcdefghijk"]],
+  ["HTTPS://YOUTU.BE/abcdefghijk", ["abcdefghijk"]],
+  ["https://www.youtube.com/playlist?list=PLabcdefghijklmnop", []],
+  ["https://www.youtube.com/@name/abcdefghijk", []],
+  ["https://vimeo.com/watch?v=abcdefghijk", []],
+  ["https://youtu.be/court", []],
+  ["bonjour", []],
+  ["100 % gratuit https://youtu.be/abcdefghijk", ["abcdefghijk"]],
+  ["", []]
+]
