@@ -27,11 +27,23 @@ echo "Simulateur : $name ($runtime)"  # sans version, Xcode prend la plus récen
 xcrun simctl boot "$udid" || true
 xcrun simctl bootstatus "$udid" -b
 
-run() { python3 "$work/banc" run --simulator "$name" -- essai_photos "$@"; }
-run --installe
-xcrun simctl privacy "$udid" grant photos org.python.iOSTestbed
+captures="${CAPTURES:-$work}"
+data="$HOME/Library/Developer/CoreSimulator/Devices/$udid/data"
+run() { python3 -u "$work/banc" run --simulator "$name" -- essai_photos "$@"; }
+
+# 1. La vraie demande d'autorisation d'iOS, photographiée.
+run --alerte | while IFS= read -r line; do
+  echo "$line"
+  case "$line" in *"Test Case"*started*)
+    (sleep 10; xcrun simctl io "$udid" screenshot "$captures/alerte.png") & ;;
+  esac
+done
+
+# 2. Le droit d'ajouter, sans le droit de lire : comme sur l'iPhone.
 xcrun simctl privacy "$udid" grant photos-add org.python.iOSTestbed
 run | tee "$work/sortie.txt"
 grep -q PHOTOS_OK "$work/sortie.txt"
-xcrun simctl openurl "$udid" photos-redirect:// && sleep 8
-xcrun simctl io "$udid" screenshot "${CAPTURE:-$work/photos.png}"
+xcrun simctl openurl "$udid" photos-redirect:// && sleep 12
+xcrun simctl io "$udid" screenshot "$captures/photos.png"
+find "$data/Media/DCIM" -type f
+python3 tests/iphone/phototheque.py "$data" "$work/essai_photos/essai.mp4" "Été l'essai 1.mp4"
