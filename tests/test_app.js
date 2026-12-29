@@ -66,12 +66,21 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
 
   // 1. Première ouverture, dans l'ordre
   let page = await open('iPhone 15');
-  assert.equal(await page.locator('.steps .current').getAttribute('id'), 'step-home');
+  const step = () => page.locator('.step:visible').getAttribute('id');
+  assert.equal(await step(), 'step-home');
+  assert.ok(await page.locator('#back').isHidden());
   await shot(page, '1-accueil');
-  await page.getByRole('button', { name: "Continuer sans l'icône" }).click();
-  assert.match(await page.getByRole('link', { name: "Ouvrir l'App Store" }).getAttribute('href'), /id1543537943$/);
+  await page.getByRole('button', { name: "Continuer sans l’icône" }).click();
+  assert.match(await page.getByRole('link', { name: "Ouvrir l’App Store" }).getAttribute('href'), /id1543537943$/);
   await shot(page, '2-ashell');
-  await page.getByRole('button', { name: "C'est installé" }).click();
+  await page.getByRole('button', { name: 'Retour' }).click();
+  assert.equal(await step(), 'step-home');
+  await page.getByRole('button', { name: "Continuer sans l’icône" }).click();
+  await page.getByRole('button', { name: "C’est installé" }).click();
+  assert.equal(await page.locator('#progress').textContent(), 'Étape 3 sur 3');
+  const place = await page.getByRole('button', { name: 'Installer le moteur' }).boundingBox();
+  assert.ok(await page.locator('[data-action=ready]').isHidden());
+  await shot(page, '3-moteur');
   await page.getByRole('button', { name: 'Installer le moteur' }).click();
   const install = await opened(page);
   assert.deepEqual(ashellLines(install), [
@@ -79,9 +88,11 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
     `python3 ~/Documents/pellicule.py install ${base}pellicule.py`,
   ]);
   await page.getByText('touche «\u00a0Ouvrir').first().waitFor();
-  await shot(page, '3-moteur');
+  await shot(page, '3-moteur-envoye');
+  // Rien ne bouge sous le doigt : un double appui ne valide pas l'étape par erreur
+  assert.deepEqual(await page.getByRole('button', { name: 'Installer le moteur' }).boundingBox(), place);
   // Un appui pendant que le message est affiché ne doit pas tomber à côté
-  await page.getByRole('button', { name: "Oui, c'est prêt" }).click();
+  await page.getByRole('button', { name: /^Oui, j’ai lu/ }).click();
   await page.locator('#app').waitFor({ timeout: 2000 });
   await page.evaluate(() => { remember({ ready: false }); draw(); });
   await page.getByRole('button', { name: 'Installer le moteur' }).click();
@@ -89,7 +100,7 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await leaveAndReturn(page);
   assert.equal(await page.locator('#step-engine .install-notice').textContent(), '');
   await page.reload(); // iOS recharge souvent la page au retour
-  await page.getByRole('button', { name: "Oui, c'est prêt" }).click();
+  await page.getByRole('button', { name: /^Oui, j’ai lu/ }).click();
   await shot(page, '4-vide');
   assert.ok(await page.locator('#go').isDisabled());
 
@@ -101,24 +112,26 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   // 3. Coller, choisir la qualité, télécharger
   await page.evaluate(() => navigator.clipboard.writeText('https://youtu.be/aqz-KE-bpKQ?si=x'));
   await page.getByRole('button', { name: 'Coller' }).click();
-  await page.locator('.frame:not(.blank)').waitFor();
-  await page.getByText('1 ▸ Big Buck Bunny').waitFor();
-  await page.waitForTimeout(150);
+  await page.locator('#videos.single').getByText('Big Buck Bunny').waitFor();
+  assert.equal(await page.locator('#links').inputValue(), '');
+  await page.waitForTimeout(300);
   await shot(page, '5-un-lien');
   await page.evaluate(() => navigator.clipboard.writeText('https://youtube.com/shorts/-abcDEF_123'));
   await page.getByRole('button', { name: 'Coller' }).click();
-  await page.getByText('Télécharger 2 vidéos dans Photos').waitFor();
+  await page.getByText('Télécharger 2 vidéos').waitFor();
+  await page.reload(); // iOS recharge la page si on part chercher un autre lien
   await page.locator('[value="720"]').check();
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(300);
   await shot(page, '6-deux-liens');
   await page.locator('#go').click();
   const get = await opened(page);
   assert.deepEqual(ashellLines(get), ['python3 ~/Documents/pellicule.py get -q 720 ids:aqz-KE-bpKQ,-abcDEF_123']);
   // Tant que a-Shell n'est pas ouvert, les liens restent là
-  assert.equal(await page.locator('.frame:not(.blank)').count(), 2);
+  assert.equal(await page.locator('#videos li').count(), 2);
   await leaveAndReturn(page);
-  assert.equal(await page.locator('#links').inputValue(), '');
+  assert.ok(await page.locator('#videos').isHidden());
   assert.equal(await page.locator('#history li').count(), 2);
+  await page.waitForTimeout(200);
   await shot(page, '7-envoye');
 
   // 4. Au retour, pas de fausse alerte. a-Shell absent : on le dit, sans perdre le lien
@@ -132,21 +145,27 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   // Partir vérifier dans l'App Store n'est pas un envoi réussi
   await leaveAndReturn(page);
   assert.match(await page.locator('#notice').textContent(), /^Si a-Shell/);
-  assert.equal(await page.locator('.frame:not(.blank)').count(), 1);
+  assert.equal(await page.locator('#videos li').count(), 1);
   // « Annuler » dans la question d'iOS, ajout d'un lien, détour par YouTube : rien ne se perd
   await page.locator('#go').click();
-  await page.locator('#links').fill('https://youtu.be/privee_1234 https://youtu.be/aqz-KE-bpKQ');
+  await page.locator('#links').fill('https://youtu.be/aqz-KE-bpKQ');
   await leaveAndReturn(page);
-  assert.equal(await page.locator('.frame:not(.blank)').count(), 2);
+  assert.equal(await page.locator('#videos li').count(), 2);
   assert.ok(await page.locator('#notice').isHidden());
 
-  // 5. Mémoire, reprise, retrait, erreurs
+  // 5. Mémoire, reprise, retrait, frappe au clavier, erreurs
   await page.reload();
+  for (let left = 2; left; left--) await page.getByRole('button', { name: 'Retirer la vidéo 1' }).click();
   assert.ok(await page.locator('[value="720"]').isChecked());
   await page.getByRole('button', { name: /^Reprendre : Big Buck/ }).first().click();
-  assert.equal(await page.locator('.frame:not(.blank)').count(), 1);
+  assert.equal(await page.locator('#videos li').count(), 1);
   await page.getByRole('button', { name: 'Retirer la vidéo 1' }).click();
   assert.ok(await page.locator('#go').isDisabled());
+  await page.locator('#links').pressSequentially('https://youtu.be/aqz-KE-bpKQ?si=abc');
+  assert.equal(await page.locator('#links').inputValue(), 'https://youtu.be/aqz-KE-bpKQ?si=abc');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#videos li').count(), 1);
+  await page.getByRole('button', { name: 'Retirer la vidéo 1' }).click();
   await page.locator('#links').fill('https://www.youtube.com/playlist?list=PL123');
   await page.getByText('C’est une playlist').waitFor();
   await shot(page, '8-erreur');
@@ -154,6 +173,7 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   // 6. Aide
   await page.getByRole('button', { name: 'Aide' }).click();
   assert.equal(await page.locator('#shortcut-command').textContent(), 'python3 ~/Documents/pellicule.py get ""');
+  await page.waitForTimeout(400); // la feuille monte
   await shot(page, '9-aide');
 
   // 7. Hors ligne ou réseau muet : l'app s'ouvre quand même
@@ -165,16 +185,25 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.locator('#app').waitFor({ timeout: 8000 });
   silent = false;
 
-  // 8. Mode sombre, petit écran, texte agrandi : rien ne déborde
+  // 8. Installation sur petit écran : les boutons restent atteignables
+  page = await open('iPhone SE', {}, { home: true, ashell: true, sent: true });
+  await page.locator('[data-action=ready]').scrollIntoViewIfNeeded();
+  await shot(page, '10-petit-moteur');
+  await page.locator('[data-action=ready]').click();
+
+  // 9. Mode sombre, petit écran, texte agrandi : rien ne déborde
   for (const [device, options, name] of [['iPhone 15', { colorScheme: 'dark' }, 'sombre'], ['iPhone SE', {}, 'petit'], ['iPhone 15 Pro Max', {}, 'grand'], ['iPhone 15 landscape', {}, 'paysage']]) {
     page = await open(device, options, ready);
     await page.locator('#links').fill('https://youtu.be/aqz-KE-bpKQ');
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(300);
     await shot(page, `10-${name}`);
     if (name === 'petit') await page.evaluate(() => { document.documentElement.style.fontSize = '150%'; });
+    if (name === 'petit') await shot(page, '10-petit-texte-agrandi');
+    const title = await page.locator('#videos .title').evaluate((node) => node.clientHeight / parseFloat(getComputedStyle(node).lineHeight));
+    assert.ok(title < 2.1, `${name} : titre de ${title} lignes`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(overflow <= 0, `${name} déborde de ${overflow}px`);
-    const { x, width } = await page.locator('.frame').boundingBox();
+    const { x, width } = await page.locator('#videos li').boundingBox();
     assert.ok(x >= 0 && x + width <= page.viewportSize().width, `${name} : vignette coupée`);
   }
 

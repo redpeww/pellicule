@@ -12,8 +12,8 @@
 <meta name="apple-mobile-web-app-title" content="Pellicule">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="format-detection" content="telephone=no">
-<meta name="theme-color" content="#f2f3f0" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121412" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
@@ -23,69 +23,80 @@
 <noscript>Pellicule a besoin de JavaScript.</noscript>
 
 <main id="setup" class="screen" hidden>
-  <header>
-    <h1>Prépare Pellicule</h1>
+  <nav>
+    <button type="button" class="link" id="back" data-action="back">
+      <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Retour</button>
+    <p id="progress"></p>
     <button type="button" class="link" data-action="help">Aide</button>
-  </header>
-  <p class="lead">Trois étapes, une seule fois. Compte cinq minutes, surtout pour le téléchargement d'a-Shell.</p>
+  </nav>
 
-  <ol class="steps">
-    <li id="step-home">
-      <h2>Mets Pellicule sur l'écran d'accueil</h2>
-      <div class="body">
-        <p>En bas de Safari, touche <strong>•••</strong> puis <strong>Partager</strong>
-          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M7 11H5v10h14V11h-2"/></svg>,
-          puis <strong>Sur l'écran d'accueil</strong>. Si tu ne vois pas •••, le bouton Partager est directement dans la barre. Rouvre ensuite Pellicule depuis sa nouvelle icône.</p>
-        <button type="button" class="link" data-action="skip-home">Continuer sans l'icône</button>
-      </div>
-    </li>
-    <li id="step-ashell">
-      <h2>Installe a-Shell mini</h2>
-      <div class="body">
-        <p>Cette app gratuite de l'App Store fait le téléchargement. iOS ne permet pas à une page web de le faire elle-même.</p>
-        <a class="button" href="https://apps.apple.com/fr/app/a-shell-mini/id1543537943">Ouvrir l'App Store</a>
-        <button type="button" class="link" data-action="has-ashell">C'est installé</button>
-      </div>
-    </li>
-    <li id="step-engine">
-      <h2>Installe le moteur</h2>
-      <div class="body">
-        <p>a-Shell s'ouvre et travaille environ 30 secondes. Quand iOS demande l'accès à Photos, touche <strong>Autoriser</strong>. Reviens ici une fois que tu lis « Moteur prêt ».</p>
-        <button type="button" class="button" data-action="install">Installer le moteur</button>
-        <p class="install-notice" role="status"></p>
-        <p class="after">a-Shell affiche « Moteur prêt » ?</p>
-        <button type="button" class="link" data-action="ready">Oui, c'est prêt</button>
-        <p class="after">Sinon, vérifie ta connexion et touche encore « Installer le moteur ».</p>
-      </div>
-    </li>
-  </ol>
+  <section class="step" id="step-home">
+    <img class="tile" src="icons/icon-180.png" alt="" width="84" height="84">
+    <h1 tabindex="-1">Bienvenue dans Pellicule</h1>
+    <p class="lead">Colle un lien YouTube, la vidéo arrive dans Photos. Commence par ajouter l’app à ton écran d’accueil.</p>
+    <ol class="card">
+      <li><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/></svg>
+        <span>En bas de Safari, touche <strong>•••</strong></span></li>
+      <li><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M8 10H5v11h14V10h-3"/></svg>
+        <span>Touche <strong>Partager</strong></span></li>
+      <li><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></svg>
+        <span>Choisis <strong>Sur l’écran d’accueil</strong></span></li>
+    </ol>
+    <p class="note">Pas de ••• ? Le bouton Partager est directement dans la barre. Ouvre ensuite Pellicule depuis sa nouvelle icône.</p>
+    <div class="actions">
+      <button type="button" class="link" data-action="skip-home">Continuer sans l’icône</button>
+    </div>
+  </section>
+
+  <section class="step" id="step-ashell">
+    <div class="tile dark"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7l5 5-5 5M12.5 17H19"/></svg></div>
+    <h1 tabindex="-1">Installe a-Shell mini</h1>
+    <p class="lead">Cette app gratuite fait le téléchargement à la place de Pellicule. iOS ne permet pas à une page web de le faire elle-même.</p>
+    <div class="actions">
+      <a class="button" href="https://apps.apple.com/fr/app/a-shell-mini/id1543537943">Ouvrir l’App Store</a>
+      <button type="button" class="link" data-action="has-ashell">C’est installé</button>
+    </div>
+  </section>
+
+  <section class="step" id="step-engine">
+    <div class="tile"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14"/></svg></div>
+    <h1 tabindex="-1">Installe le moteur</h1>
+    <p class="lead">a-Shell s’ouvre et travaille environ 30 secondes. Quand iOS demande l’accès à Photos, touche <strong>Autoriser</strong>.</p>
+    <p class="lead">Reviens ici quand tu lis <strong>« Moteur prêt »</strong>. S’il n’apparaît pas, vérifie ta connexion et recommence.</p>
+    <div class="actions">
+      <p class="install-notice notice" role="status"></p>
+      <button type="button" class="button" data-action="install">Installer le moteur</button>
+      <button type="button" class="button" data-action="ready">Oui, j’ai lu « Moteur prêt »</button>
+    </div>
+  </section>
 </main>
 
 <main id="app" class="screen" hidden>
   <header>
     <h1>Pellicule</h1>
-    <button type="button" class="link" data-action="help">Aide</button>
+    <button type="button" class="round" data-action="help" aria-label="Aide">?</button>
   </header>
 
-  <div class="strip" id="strip"></div>
-
-  <label for="links">Liens YouTube</label>
-  <div class="field">
-    <textarea id="links" rows="2" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://youtu.be/…"></textarea>
-    <button type="button" id="paste" data-action="paste">Coller</button>
+  <div class="card field">
+    <textarea id="links" rows="1" aria-label="Lien YouTube" aria-describedby="hint" inputmode="url" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="Lien YouTube"></textarea>
+    <button type="button" class="pill" data-action="paste">Coller</button>
   </div>
-  <p id="hint" class="hint" role="status"></p>
+  <p id="hint" class="note" role="status"></p>
 
-  <fieldset class="quality">
-    <legend>Qualité maximale</legend>
-    <label><input type="radio" name="quality" value="480"><span>480p</span></label>
-    <label><input type="radio" name="quality" value="720"><span>720p</span></label>
-    <label><input type="radio" name="quality" value="1080"><span>1080p</span></label>
-  </fieldset>
+  <ul id="videos" class="card videos" aria-label="Vidéos à télécharger" hidden></ul>
+
+  <div class="card quality" role="radiogroup" aria-labelledby="quality-label">
+    <span id="quality-label">Qualité</span>
+    <div class="segments">
+      <label><input type="radio" name="quality" value="480"><span>480p</span></label>
+      <label><input type="radio" name="quality" value="720"><span>720p</span></label>
+      <label><input type="radio" name="quality" value="1080"><span>1080p</span></label>
+    </div>
+  </div>
 
   <section id="history" hidden>
-    <h2>Derniers envois</h2>
-    <ul></ul>
+    <h2>Récents</h2>
+    <ul class="card videos"></ul>
   </section>
 
   <div class="dock">
@@ -97,33 +108,41 @@
 <dialog id="help" aria-labelledby="help-title">
   <header>
     <h1 id="help-title">Aide</h1>
-    <button type="button" class="link" data-action="close-help">Fermer</button>
+    <button type="button" class="link" data-action="close-help">OK</button>
   </header>
 
   <h2>Pendant un téléchargement</h2>
-  <p>Reste dans a-Shell jusqu'à « Terminé » : iOS met en pause les apps que tu quittes. Si ça s'interrompt, relance le même lien, il reprend où il s'était arrêté.</p>
-  <p>Attends « Terminé » avant d'envoyer autre chose. Pour plusieurs vidéos, colle tous les liens puis envoie-les d'un coup.</p>
-
-  <h2>Télécharger depuis le menu Partager</h2>
-  <ol>
-    <li>Ouvre l'app <strong>Raccourcis</strong> et touche <strong>+</strong>.</li>
-    <li>Cherche <strong>a-Shell</strong> et ajoute l'action qui exécute une commande.</li>
-    <li>Dans la commande, colle ce texte :
-      <span class="copy"><code id="shortcut-command"></code><button type="button" class="link" data-action="copy">Copier</button></span></li>
-    <li>Place le curseur entre les deux guillemets et choisis la variable <strong>Entrée du raccourci</strong>.</li>
-    <li>Dans les réglages du raccourci (ⓘ), active <strong>Afficher dans la feuille de partage</strong> et nomme-le « Pellicule ».</li>
-  </ol>
-  <p>Dans YouTube : <strong>Partager</strong>, <strong>Plus</strong>, <strong>Pellicule</strong>.</p>
+  <div class="card text">
+    <p>Reste dans a-Shell jusqu’à « Terminé » : iOS met en pause les apps que tu quittes. Si ça s’interrompt, relance le même lien, il reprend où il s’était arrêté.</p>
+    <p>Pour plusieurs vidéos, colle tous les liens puis envoie-les d’un coup. Attends « Terminé » avant d’en envoyer d’autres.</p>
+  </div>
 
   <h2>Ça ne marche plus</h2>
-  <p>YouTube change souvent. Le moteur se met à jour seul, régulièrement et après chaque échec. Si rien n'y fait, réinstalle-le.</p>
-  <button type="button" class="button quiet" data-action="install">Réinstaller le moteur</button>
-  <p class="install-notice" role="status"></p>
-  <button type="button" class="link" data-action="restart">Refaire toute l'installation</button>
+  <div class="card text">
+    <p>YouTube change souvent. Le moteur se met à jour seul, régulièrement et après chaque échec. Si rien n’y fait, réinstalle-le.</p>
+    <p class="install-notice" role="status"></p>
+    <button type="button" class="link" data-action="install">Réinstaller le moteur</button>
+    <button type="button" class="link" data-action="restart">Refaire toute l’installation</button>
+  </div>
+
+  <h2>Télécharger depuis le menu Partager</h2>
+  <div class="card text">
+    <ol>
+      <li>Ouvre l’app <strong>Raccourcis</strong> et touche <strong>+</strong>.</li>
+      <li>Cherche <strong>a-Shell</strong> et ajoute l’action qui exécute une commande.</li>
+      <li>Dans la commande, colle ce texte :
+        <span class="copy"><code id="shortcut-command"></code><button type="button" class="pill" data-action="copy">Copier</button></span></li>
+      <li>Place le curseur entre les deux guillemets et choisis la variable <strong>Entrée du raccourci</strong>.</li>
+      <li>Dans les réglages du raccourci (ⓘ), active <strong>Afficher dans la feuille de partage</strong> et nomme-le « Pellicule ».</li>
+    </ol>
+    <p>Dans YouTube : <strong>Partager</strong>, <strong>Plus</strong>, <strong>Pellicule</strong>.</p>
+  </div>
 
   <h2>Limites</h2>
-  <p>1080p au maximum : au-delà, YouTube utilise un format que Photos refuse. Les vidéos privées, payantes ou avec limite d'âge ne passent pas.</p>
-  <p>Télécharge seulement ce que tu as le droit de garder : tes vidéos, celles sous licence libre, ou avec l'accord de l'auteur. Pour les autres, les conditions d'utilisation de YouTube ne l'autorisent pas.</p>
+  <div class="card text">
+    <p>1080p au maximum : au-delà, YouTube utilise un format que Photos refuse. Les vidéos privées, payantes ou avec limite d’âge ne passent pas.</p>
+    <p>Télécharge seulement ce que tu as le droit de garder : tes vidéos, celles sous licence libre, ou avec l’accord de l’auteur. Pour les autres, les conditions d’utilisation de YouTube ne l’autorisent pas.</p>
+  </div>
 </dialog>
 
 <script src="app.js"></script>

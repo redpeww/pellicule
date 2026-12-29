@@ -22,7 +22,9 @@ yt-dlp vient de PyPI. L'empreinte SHA-256 publiée par PyPI est vérifiée pour 
 
 ## État
 
-L'interface, le téléchargement et l'assemblage sont testés. L'enregistrement dans Photos n'a pas encore été essayé : son test sur iPhone simulé (`tests/iphone/run.sh`) est écrit mais attend une première exécution sur un Mac. L'essai complet sur un vrai iPhone reste aussi à faire.
+- L'interface, le téléchargement et l'assemblage sont testés.
+- L'enregistrement dans Photos est testé sur un iPhone simulé (iOS 26.5) : la vidéo arrive dans la photothèque, identique à l'original, avec le seul droit d'ajouter. Une vidéo abîmée est refusée et gardée dans Fichiers.
+- Reste à faire : l'essai complet sur un vrai iPhone, avec a-Shell mini installé depuis l'App Store.
 
 ## Limites
 
