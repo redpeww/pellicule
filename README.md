@@ -4,7 +4,7 @@ Colle un lien YouTube sur ton iPhone, la vidéo arrive dans Photos. Sans ordinat
 
 ## Installation
 
-1. Sur l'iPhone, ouvre l'adresse du site dans **Safari**, touche **•••** puis **Partager** (ou directement **Partager**), puis **Sur l'écran d'accueil**.
+1. Sur l'iPhone, ouvre **<https://redpeww.github.io/pellicule/>** dans **Safari**, touche **•••** puis **Partager** (ou directement **Partager**), puis **Sur l'écran d'accueil**.
 2. Ouvre Pellicule depuis sa nouvelle icône et suis les deux étapes restantes : installer l'app gratuite **a-Shell mini**, puis toucher **Installer le moteur**.
 
 Ensuite : copie un lien dans YouTube, touche **Coller**, puis **Télécharger dans Photos**.
