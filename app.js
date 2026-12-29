@@ -27,7 +27,7 @@ const getCommand = (ids, quality) => `python3 ${ENGINE} get -q ${quality} ids:${
 /* ---------- Mémoire ---------- */
 
 const memory = Object.assign(
-  { ready: false, home: false, ashell: false, sent: false, quality: 1080, history: [], titles: {} },
+  { ready: false, home: false, ashell: false, sent: false, quality: 1080, ids: [], history: [], titles: {} },
   (() => { try { return JSON.parse(localStorage.getItem('pellicule')) || {}; } catch { return {}; } })(),
 );
 function remember(changes) {
@@ -39,7 +39,7 @@ function remember(changes) {
 
 const $ = (selector) => document.querySelector(selector);
 const links = $('#links');
-let ids = [];
+let ids = memory.ids; // gardés : iOS recharge la page si on part chercher un autre lien
 
 function element(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -47,10 +47,28 @@ function element(tag, props = {}, ...children) {
   return node;
 }
 
-function picture(id) {
-  const image = element('img', { src: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`, alt: '', width: 320, height: 180 });
-  image.addEventListener('error', () => image.remove());
-  return image;
+function icon(path) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'glyph');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(document.createElementNS('http://www.w3.org/2000/svg', 'path'));
+  svg.firstChild.setAttribute('d', path);
+  return svg;
+}
+
+/* YouTube répond par une image grise de 120 px quand la taille demandée n'existe pas. */
+function picture(id, large = false) {
+  const sizes = large ? ['hq720', 'mqdefault'] : ['mqdefault'];
+  const image = element('img', { alt: '' });
+  const next = () => {
+    const size = sizes.shift();
+    if (size) image.src = `https://i.ytimg.com/vi/${id}/${size}.jpg`; else image.remove();
+  };
+  image.addEventListener('load', () => { if (image.naturalWidth === 120) next(); });
+  image.addEventListener('error', next);
+  next();
+  return element('div', { className: 'picture' }, image);
 }
 
 /* Titre donné par YouTube. false : la vidéo n'existe pas ou est privée.
@@ -68,59 +86,51 @@ async function loadTitle(id) {
   } catch { return ''; }
 }
 
-function titled(tag, className, id, prefix = '') {
-  const node = element(tag, { className, textContent: prefix + (memory.titles[id] || '…') });
+function titled(id) {
+  const node = element('p', { className: 'title', textContent: memory.titles[id] || '…' });
   loadTitle(id).then((title) => {
-    node.textContent = prefix + (title || (title === false ? 'Vidéo privée ou introuvable' : id));
+    node.textContent = title || (title === false ? 'Vidéo privée ou introuvable' : id);
   });
   return node;
 }
 
-function drawStrip() {
-  const frames = ids.map((id, index) => {
-    const remove = element('button', { type: 'button', className: 'remove', textContent: '×' });
-    remove.setAttribute('aria-label', `Retirer la vidéo ${index + 1}`);
-    remove.addEventListener('click', () => { setIds(ids.filter((other) => other !== id)); links.value = ids.map(shortLink).join('\n'); fitField(); });
-    const frame = element('figure', { className: 'frame' }, element('div', { className: 'picture' }, picture(id), remove));
-    frame.append(titled('figcaption', '', id, `${index + 1} ▸ `));
-    return frame;
-  });
-  if (!frames.length) {
-    frames.push(element('figure', { className: 'frame blank' },
-      element('div', { className: 'picture' }, element('p', { textContent: 'Colle un lien, la vidéo apparaît ici.' })),
-      element('figcaption', { textContent: '0 ▸' })));
-  }
-  $('#strip').replaceChildren(...frames);
-  $('#strip').classList.toggle('many', frames.length > 1);
-}
-
-const shortLink = (id) => `https://youtu.be/${id}`;
-
-function fitField() {
-  links.style.height = 'auto';
-  links.style.height = `${links.scrollHeight}px`;
-}
+const unique = (list) => [...new Set(list)];
 
 function setIds(next) {
-  ids = next;
-  drawStrip();
-  const button = $('#go');
-  button.disabled = !ids.length;
-  button.textContent = ids.length > 1 ? `Télécharger ${ids.length} vidéos dans Photos` : 'Télécharger dans Photos';
+  ids = unique(next);
+  remember({ ids });
+  const list = $('#videos');
+  list.hidden = !ids.length;
+  list.classList.toggle('single', ids.length === 1);
+  list.replaceChildren(...ids.map((id, index) => {
+    const remove = element('button', { type: 'button', className: 'remove' }, element('span', {}, icon('M6 6l12 12M18 6L6 18')));
+    remove.setAttribute('aria-label', `Retirer la vidéo ${index + 1}`);
+    remove.addEventListener('click', () => setIds(ids.filter((other) => other !== id)));
+    return element('li', {}, picture(id, ids.length === 1), titled(id), remove);
+  }));
+  $('#go').disabled = !ids.length;
+  $('#go').textContent = ids.length > 1 ? `Télécharger ${ids.length} vidéos` : 'Télécharger dans Photos';
 }
 
+const HINT = 'Dans YouTube\u00a0: Partager, puis Copier le lien.';
+function hint(text) {
+  $('#hint').textContent = text || (ids.length ? '' : HINT);
+  $('#hint').classList.toggle('alert', !!text);
+}
+
+/* Un lien reconnu devient une vidéo dans la liste, et le champ se vide pour le suivant. */
 function readLinks() {
   const text = links.value.trim();
-  setIds(videoIds(text));
-  fitField();
-  notice('');
-  let hint = '';
-  if (text && !ids.length) {
-    hint = /list=/.test(text)
-      ? 'C’est une playlist. Ouvre une de ses vidéos et copie son lien.'
-      : 'Pas de vidéo YouTube dans ce texte. Copie le lien avec Partager, puis Copier le lien.';
+  const found = videoIds(text);
+  if (found.length) {
+    setIds([...ids, ...found]);
+    links.value = '';
+    links.blur();
+    notice('');
   }
-  $('#hint').textContent = hint;
+  hint(!text || found.length ? '' : /list=/.test(text)
+    ? 'C’est une playlist. Ouvre une de ses vidéos et copie son lien.'
+    : 'Pas de vidéo YouTube dans ce texte. Dans YouTube, touche Partager, puis Copier le lien.');
 }
 
 function notice(text) {
@@ -130,10 +140,10 @@ function notice(text) {
 
 function drawHistory() {
   const rows = memory.history.map((id) => {
-    const again = element('button', { type: 'button', textContent: 'Reprendre' });
+    const again = element('button', { type: 'button', className: 'pill', textContent: 'Reprendre' });
     loadTitle(id).then((title) => again.setAttribute('aria-label', `Reprendre\u00a0: ${title || id}`));
-    again.addEventListener('click', () => { links.value = shortLink(id); readLinks(); scrollTo({ top: 0 }); });
-    return element('li', {}, element('span', { className: 'thumb' }, picture(id)), titled('span', 'title', id), again);
+    again.addEventListener('click', () => { setIds([...ids, id]); hint(''); notice(''); scrollTo({ top: 0 }); });
+    return element('li', {}, picture(id), titled(id), again);
   });
   $('#history').hidden = !rows.length;
   $('#history ul').replaceChildren(...rows);
@@ -144,16 +154,21 @@ const standalone = () => navigator.standalone === true || matchMedia('(display-m
 function draw() {
   $('#setup').hidden = memory.ready;
   $('#app').hidden = !memory.ready;
-  const home = memory.home || standalone();
-  const current = !home ? 'step-home' : !memory.ashell ? 'step-ashell' : 'step-engine';
-  let passed = true;
-  for (const step of document.querySelectorAll('.steps > li')) {
-    if (step.id === current) passed = false;
-    step.className = step.id === current ? 'current' : passed ? 'done' : 'later';
-    if (step.id === current) step.setAttribute('aria-current', 'step'); else step.removeAttribute('aria-current');
-  }
+  const steps = [...document.querySelectorAll('.step')];
+  const current = !(memory.home || standalone()) ? 0 : !memory.ashell ? 1 : 2;
+  steps.forEach((step, index) => { step.hidden = index !== current; });
+  $('#progress').textContent = `Étape ${current + 1} sur ${steps.length}`;
+  $('#back').hidden = current === 0 || (current === 1 && standalone());
   $('#step-engine').classList.toggle('sent', memory.sent);
   drawHistory();
+}
+
+/* Change d'étape, puis place la lecture vocale sur le nouveau titre. */
+function go(changes) {
+  remember(changes);
+  draw();
+  scrollTo({ top: 0 });
+  $('.step:not([hidden]) h1').focus({ preventScroll: true });
 }
 
 /* ---------- Ouverture d'a-Shell ---------- */
@@ -191,8 +206,9 @@ function openAshell(command, tell, onLeave) {
 /* ---------- Actions ---------- */
 
 const actions = {
-  'skip-home': () => { remember({ home: true }); draw(); },
-  'has-ashell': () => { remember({ ashell: true }); draw(); },
+  'skip-home': () => go({ home: true }),
+  'has-ashell': () => go({ ashell: true }),
+  back: () => go(memory.ashell ? { ashell: false } : { home: false }),
   install: () => {
     // Le même bouton existe dans l'installation et dans l'aide.
     const tell = (text) => { for (const node of document.querySelectorAll('.install-notice')) node.textContent = text; };
@@ -201,7 +217,7 @@ const actions = {
     openAshell(installCommand(), tell, () => tell(''));
   },
   ready: () => { waiting?.abort(); remember({ ready: true }); draw(); scrollTo({ top: 0 }); },
-  restart: () => { $('#help').close(); remember({ ready: false, home: false, ashell: false, sent: false }); draw(); scrollTo({ top: 0 }); },
+  restart: () => { $('#help').close(); go({ ready: false, home: false, ashell: false, sent: false }); },
   help: () => $('#help').showModal(),
   'close-help': () => $('#help').close(),
   copy: async (button) => {
@@ -210,10 +226,7 @@ const actions = {
   },
   paste: async () => {
     try {
-      const text = (await navigator.clipboard.readText()).trim();
-      const fresh = videoIds(text).filter((id) => !ids.includes(id));
-      // Un nouveau lien s'ajoute aux précédents.
-      links.value = ids.length && fresh.length ? [...ids, ...fresh].map(shortLink).join('\n') : text || links.value;
+      links.value = (await navigator.clipboard.readText()).trim();
       readLinks();
     } catch { links.focus(); }
   },
@@ -221,9 +234,9 @@ const actions = {
     const sent = [...ids];
     if (!sent.length) return;
     openAshell(getCommand(sent, memory.quality), notice, () => {
-      remember({ history: [...new Set([...sent, ...memory.history])].slice(0, 12) });
-      links.value = '';
-      readLinks();
+      remember({ history: unique([...sent, ...memory.history]).slice(0, 12) });
+      setIds([]);
+      hint('');
       drawHistory();
       notice('Envoyé à a-Shell. La vidéo est dans Photos quand il affiche «\u00a0Terminé\u00a0».');
     });
@@ -234,14 +247,20 @@ document.addEventListener('click', (event) => {
   const target = event.target.closest('[data-action]');
   if (target) actions[target.dataset.action](target);
 });
-links.addEventListener('input', readLinks);
+// Pendant la frappe lettre à lettre, on attend la fin (touche OK ou sortie du champ).
+links.addEventListener('input', ({ inputType = '', data }) => {
+  if (inputType.startsWith('delete') || (inputType === 'insertText' && data?.length === 1)) hint(''); else readLinks();
+});
+links.addEventListener('change', readLinks);
+links.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); readLinks(); } });
 for (const radio of document.querySelectorAll('[name=quality]')) {
   radio.checked = Number(radio.value) === memory.quality;
   radio.addEventListener('change', () => remember({ quality: Number(radio.value) }));
 }
 
 $('#shortcut-command').textContent = `python3 ${ENGINE} get ""`;
-readLinks();
+setIds(ids);
+hint('');
 draw();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
