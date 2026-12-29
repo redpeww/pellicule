@@ -80,6 +80,12 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   ]);
   await page.getByText('touche «\u00a0Ouvrir').first().waitFor();
   await shot(page, '3-moteur');
+  // Un appui pendant que le message est affiché ne doit pas tomber à côté
+  await page.getByRole('button', { name: "Oui, c'est prêt" }).click();
+  await page.locator('#app').waitFor({ timeout: 2000 });
+  await page.evaluate(() => { remember({ ready: false }); draw(); });
+  await page.getByRole('button', { name: 'Installer le moteur' }).click();
+  await opened(page);
   await leaveAndReturn(page);
   assert.equal(await page.locator('#step-engine .install-notice').textContent(), '');
   await page.reload(); // iOS recharge souvent la page au retour

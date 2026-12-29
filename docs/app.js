@@ -174,7 +174,8 @@ function openAshell(command, tell, onLeave) {
     tell('Toujours ici\u00a0? Vérifie que a-Shell mini est installé, puis réessaie.');
   }, 8000);
   signal.addEventListener('abort', () => clearTimeout(timer));
-  for (const type of ['pointerdown', 'keydown', 'input']) {
+  // « click » et pas « pointerdown » : effacer le message pendant l'appui déplacerait les boutons.
+  for (const type of ['click', 'input']) {
     document.addEventListener(type, () => { waiting.abort(); tell(''); }, { signal, capture: true });
   }
   document.addEventListener('visibilitychange', () => {
