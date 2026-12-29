@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Pellicule</title>
+<meta name="description" content="Colle un lien YouTube, la vidéo arrive dans Photos.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://i.ytimg.com; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pellicule">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#f2f3f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121412" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<noscript>Pellicule a besoin de JavaScript.</noscript>
+
+<main id="setup" class="screen" hidden>
+  <h1>Prépare Pellicule</h1>
+  <p class="lead">Trois étapes, une seule fois. Compte cinq minutes, surtout pour le téléchargement d'a-Shell.</p>
+
+  <ol class="steps">
+    <li id="step-home">
+      <h2>Mets Pellicule sur l'écran d'accueil</h2>
+      <div class="body">
+        <p>Dans Safari, touche <strong>Partager</strong>
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M7 11H5v10h14V11h-2"/></svg>,
+          puis <strong>Sur l'écran d'accueil</strong>. Rouvre ensuite Pellicule depuis sa nouvelle icône.</p>
+        <button type="button" class="link" data-action="skip-home">Continuer sans l'icône</button>
+      </div>
+    </li>
+    <li id="step-ashell">
+      <h2>Installe a-Shell mini</h2>
+      <div class="body">
+        <p>Cette app gratuite de l'App Store fait le téléchargement. iOS ne permet pas à une page web de le faire elle-même.</p>
+        <a class="button" href="https://apps.apple.com/fr/app/a-shell-mini/id1543537943">Ouvrir l'App Store</a>
+        <button type="button" class="link" data-action="has-ashell">C'est installé</button>
+      </div>
+    </li>
+    <li id="step-engine">
+      <h2>Installe le moteur</h2>
+      <div class="body">
+        <p>a-Shell s'ouvre et travaille environ 30 secondes. Quand iOS demande l'accès à Photos, touche <strong>Autoriser</strong>.</p>
+        <button type="button" class="button" data-action="install">Installer le moteur</button>
+        <p class="after">a-Shell affiche « Moteur prêt » ?</p>
+        <button type="button" class="link" data-action="ready">Oui, c'est prêt</button>
+      </div>
+    </li>
+  </ol>
+</main>
+
+<main id="app" class="screen" hidden>
+  <header>
+    <h1>Pellicule</h1>
+    <button type="button" class="link" data-action="help">Aide</button>
+  </header>
+
+  <div class="strip" id="strip"></div>
+
+  <label for="links">Liens YouTube</label>
+  <div class="field">
+    <textarea id="links" rows="2" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://youtu.be/…"></textarea>
+    <button type="button" id="paste" data-action="paste">Coller</button>
+  </div>
+  <p id="hint" class="hint" role="status"></p>
+
+  <fieldset class="quality">
+    <legend>Qualité maximale</legend>
+    <label><input type="radio" name="quality" value="480"><span>480p</span></label>
+    <label><input type="radio" name="quality" value="720"><span>720p</span></label>
+    <label><input type="radio" name="quality" value="1080"><span>1080p</span></label>
+  </fieldset>
+
+  <section id="history" hidden>
+    <h2>Derniers envois</h2>
+    <ul></ul>
+  </section>
+
+  <div class="dock">
+    <p id="notice" class="notice" role="status" hidden></p>
+    <button type="button" class="button" id="go" data-action="download" disabled>Télécharger dans Photos</button>
+  </div>
+</main>
+
+<dialog id="help" aria-labelledby="help-title">
+  <header>
+    <h1 id="help-title">Aide</h1>
+    <button type="button" class="link" data-action="close-help">Fermer</button>
+  </header>
+
+  <h2>Pendant un téléchargement</h2>
+  <p>Reste dans a-Shell jusqu'à « Terminé » : iOS met en pause les apps que tu quittes. Si ça s'interrompt, relance le même lien, il reprend où il s'était arrêté.</p>
+
+  <h2>Télécharger depuis le menu Partager</h2>
+  <ol>
+    <li>Ouvre l'app <strong>Raccourcis</strong> et touche <strong>+</strong>.</li>
+    <li>Cherche <strong>a-Shell</strong> et ajoute l'action qui exécute une commande.</li>
+    <li>Dans la commande, colle ce texte :
+      <span class="copy"><code id="shortcut-command"></code><button type="button" class="link" data-action="copy">Copier</button></span></li>
+    <li>Place le curseur entre les deux guillemets et choisis la variable <strong>Entrée du raccourci</strong>.</li>
+    <li>Dans les réglages du raccourci (ⓘ), active <strong>Afficher dans la feuille de partage</strong> et nomme-le « Pellicule ».</li>
+  </ol>
+  <p>Dans YouTube : <strong>Partager</strong>, <strong>Plus</strong>, <strong>Pellicule</strong>.</p>
+
+  <h2>Ça ne marche plus</h2>
+  <p>YouTube change souvent. Le moteur se met à jour seul tous les trois jours et après chaque échec. Tu peux aussi le réinstaller ici.</p>
+  <button type="button" class="button quiet" data-action="install">Réinstaller le moteur</button>
+  <button type="button" class="link" data-action="restart">Refaire toute l'installation</button>
+
+  <h2>Limites</h2>
+  <p>1080p au maximum : au-delà, YouTube utilise un format que Photos refuse. Les vidéos privées, payantes ou avec limite d'âge ne passent pas.</p>
+  <p>Télécharge seulement ce que tu as le droit de garder : tes vidéos, celles sous licence libre, ou avec l'accord de l'auteur. Pour les autres, les conditions d'utilisation de YouTube ne l'autorisent pas.</p>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
