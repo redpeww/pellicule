@@ -19,10 +19,10 @@ function videoIds(text) {
 const ENGINE = '~/Documents/pellicule.py';
 const engineUrl = () => new URL('pellicule.py', document.baseURI).href;
 const ashell = (command) => 'ashell:' + encodeURIComponent(command);
-// Chaque envoi reprend d'abord le moteur en ligne : il est donc toujours à jour.
-const withEngine = (command) => `curl -fsL ${engineUrl()} -o ${ENGINE}\npython3 ${ENGINE} ${command}`;
-const installCommand = () => withEngine('install');
-const getCommand = (ids, quality) => withEngine(`get -q ${quality} ids:${ids.join(',')}`);
+// Le moteur retient son adresse : ensuite, il se met à jour lui-même.
+const installCommand = () =>
+  `curl -fsSL --connect-timeout 10 -m 60 ${engineUrl()} -o ${ENGINE}\npython3 ${ENGINE} install ${engineUrl()}`;
+const getCommand = (ids, quality) => `python3 ${ENGINE} get -q ${quality} ids:${ids.join(',')}`;
 
 /* ---------- Mémoire ---------- */
 
@@ -131,7 +131,7 @@ function notice(text) {
 function drawHistory() {
   const rows = memory.history.map((id) => {
     const again = element('button', { type: 'button', textContent: 'Reprendre' });
-
+    loadTitle(id).then((title) => again.setAttribute('aria-label', `Reprendre\u00a0: ${title || id}`));
     again.addEventListener('click', () => { links.value = shortLink(id); readLinks(); scrollTo({ top: 0 }); });
     return element('li', {}, element('span', { className: 'thumb' }, picture(id)), titled('span', 'title', id), again);
   });
@@ -161,18 +161,28 @@ function draw() {
 let waiting;
 
 // Quand a-Shell s'ouvre, cette page passe à l'arrière-plan : c'est notre seul signe de réussite.
+// Toucher la page prouve l'inverse, car la question d'iOS la bloque : on arrête alors d'attendre.
 function openAshell(command, tell, onLeave) {
   waiting?.abort();
   waiting = new AbortController();
   const { signal } = waiting;
   if (navigator.onLine === false) { tell('Pas de connexion internet. Réessaie une fois connecté.'); return; }
   tell('Si iOS demande la permission d’ouvrir a-Shell, touche «\u00a0Ouvrir\u00a0».');
-  const timer = setTimeout(() => tell('Toujours ici\u00a0? Vérifie que a-Shell mini est installé, puis réessaie.'), 8000);
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    tell('Toujours ici\u00a0? Vérifie que a-Shell mini est installé, puis réessaie.');
+  }, 8000);
   signal.addEventListener('abort', () => clearTimeout(timer));
+  for (const type of ['pointerdown', 'keydown', 'input']) {
+    document.addEventListener(type, () => { waiting.abort(); tell(''); }, { signal, capture: true });
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') return;
     waiting.abort();
-    onLeave();
+    // Après une longue attente, la personne est peut-être partie ailleurs : on ne conclut rien.
+    if (late) tell('Si a-Shell s’est ouvert, attends qu’il affiche «\u00a0Terminé\u00a0». Sinon, réessaie.');
+    else onLeave();
   }, { signal });
   location.href = ashell(command);
 }
