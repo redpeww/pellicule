@@ -33,11 +33,17 @@ def main():
         photos.cls("PHPhotoLibrary"), "authorizationStatusForAccessLevel:", 2,
         returns=ctypes.c_long, types=[ctypes.c_long]))
     work = Path(tempfile.mkdtemp())
-    video = work / "abc.mp4"
-    shutil.copy(HERE / "essai.mp4", video)
-    assert p.is_mp4(video)
-    assert p.store(video, "Été / l'essai : 1"), "Photos a refusé la vidéo"
-    assert not video.exists(), "la vidéo doit être déplacée, pas copiée"
+    for title in ("Été / l'essai : 1", "Deuxième"):
+        video = work / "abc.mp4"
+        shutil.copy(HERE / "essai.mp4", video)
+        assert p.is_mp4(video)
+        start = time.time()
+        assert p.store(video, title), "Photos a refusé la vidéo"
+        waits.append(time.time() - start)
+        print(f"Durée de l'enregistrement : {waits[-1]:.1f} s")
+        assert not video.exists(), "la vidéo doit être déplacée, pas copiée"
+    # Le premier attend parfois qu'un simulateur neuf crée sa photothèque, pas le suivant.
+    assert waits[1] < 10, waits
 
     broken = work / "casse.mp4"
     broken.write_bytes(b"pas une video" * 100)
@@ -47,7 +53,7 @@ def main():
 
 
 # a-Shell lance Python hors du fil principal : on fait pareil.
-errors = []
+errors, waits = [], []
 
 
 def guarded():
@@ -59,7 +65,7 @@ def guarded():
 
 thread = threading.Thread(target=guarded)
 thread.start()
-thread.join(120)
+thread.join(600)
 if thread.is_alive():
     raise TimeoutError("Photos ne répond pas")
 if errors:

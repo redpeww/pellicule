@@ -46,4 +46,5 @@ grep -q PHOTOS_OK "$work/sortie.txt"
 xcrun simctl openurl "$udid" photos-redirect:// && sleep 12
 xcrun simctl io "$udid" screenshot "$captures/photos.png"
 find "$data/Media/DCIM" -type f
-python3 tests/iphone/phototheque.py "$data" "$work/essai_photos/essai.mp4" "Été l'essai 1.mp4"
+python3 tests/iphone/phototheque.py "$data" "$work/essai_photos/essai.mp4" \
+  "Été l'essai 1.mp4" "Deuxième.mp4"

@@ -1,6 +1,6 @@
 """Regarde de l'extérieur ce que l'iPhone simulé a vraiment rangé dans Photos.
 
-Usage : phototheque.py DOSSIER_DATA_DU_SIMULATEUR VIDEO_ATTENDUE NOM_ATTENDU
+Usage : phototheque.py DOSSIER_DATA_DU_SIMULATEUR VIDEO_ATTENDUE NOM...
 """
 import hashlib
 import sqlite3
@@ -26,16 +26,17 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def main(data, expected, name):
+def main(data, expected, *names):
     media, found = Path(data) / "Media", []
     limit = time.time() + 20
-    while not found and time.time() < limit:
+    while len(found) < len(names) and time.time() < limit:
         found = videos(media)
         time.sleep(1)
     print("Vidéos dans la photothèque :", [(n, d, str(f.relative_to(media))) for n, d, f in found])
-    assert len(found) == 1, "il faut exactement une vidéo : la bonne, pas l'abîmée"
-    assert found[0][:2] == (name, 3.0), found[0][:2]
-    assert digest(found[0][2]) == digest(Path(expected)), "la vidéo a été modifiée"
+    # Ni vidéo manquante, ni la vidéo abîmée.
+    assert sorted(v[:2] for v in found) == sorted((name, 3.0) for name in names)
+    for *_, file in found:
+        assert digest(file) == digest(Path(expected)), "la vidéo a été modifiée"
     print("PHOTOTHEQUE_OK")
 
 
