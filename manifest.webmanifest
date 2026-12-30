@@ -1,7 +1,7 @@
 {
   "name": "Pellicule",
   "short_name": "Pellicule",
-  "description": "Colle un lien YouTube, la vidéo arrive dans Photos.",
+  "description": "Colle un lien, la vidéo arrive dans Photos ou son MP3 dans Fichiers.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",

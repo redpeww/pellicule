@@ -1,6 +1,6 @@
 // Chaque version du site est gardée entière : la page, le script et le style vont toujours ensemble,
 // et l'app s'ouvre sans réseau. publier.sh remplace « dev » par le numéro de version, partout.
-const CACHE = 'pellicule-e4533b3d63';
+const CACHE = 'pellicule-ede1cdc5ef';
 const MARKED = ['./', 'index.html', 'app.js', 'style.css']; // contiennent le numéro de version
 const FILES = [...MARKED, 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 
