@@ -7,11 +7,20 @@ const ROOT = path.join(__dirname, '..', 'docs');
 const SHOTS = process.argv[2];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 let silent = false; // réseau qui ne répond jamais
+let version = 1, slowScript = 0;
+// Chaque version publiée marque la page et le script, pour voir s'ils vont ensemble.
+const publish = (file, text) => ({
+  'sw.js': () => text.replace('pellicule-dev', `pellicule-${version}`),
+  'index.html': () => text.replace('<html ', `<html data-version="${version}" `),
+  'app.js': () => `${text}\nwindow.scriptVersion = ${version};`,
+}[file]?.() ?? text);
 const server = http.createServer((request, reply) => {
   if (silent) return;
   const file = path.join(ROOT, request.url.replace(/^\/pellicule\/?/, '').split('?')[0] || 'index.html');
   if (!file.startsWith(ROOT) || !fs.existsSync(file)) return reply.writeHead(404).end();
-  reply.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'text/plain' }).end(fs.readFileSync(file));
+  const name = path.basename(file);
+  const body = /\.(js|html)$/.test(name) ? publish(name, fs.readFileSync(file, 'utf8')) : fs.readFileSync(file);
+  setTimeout(() => reply.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'text/plain' }).end(body), name === 'app.js' ? slowScript : 0);
 });
 const THUMB = (n) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="hsl(${n} 35% 38%)"/><circle cx="230" cy="70" r="34" fill="hsl(${n + 40} 60% 70%)"/><path d="M0 180 110 80l90 100z" fill="hsl(${n} 40% 24%)"/></svg>`;
 
@@ -70,6 +79,7 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   assert.equal(await step(), 'step-home');
   assert.ok(await page.locator('#back').isHidden());
   await shot(page, '1-accueil');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), 'étape 1 : tout tient sans défiler');
   await page.getByRole('button', { name: "Continuer sans l’icône" }).click();
   assert.match(await page.getByRole('link', { name: "Ouvrir l’App Store" }).getAttribute('href'), /id1543537943$/);
   await shot(page, '2-ashell');
@@ -84,8 +94,8 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.getByRole('button', { name: 'Installer le moteur' }).click();
   const install = await opened(page);
   assert.deepEqual(ashellLines(install), [
-    `curl -fsSL --connect-timeout 10 -m 60 ${base}pellicule.py -o ~/Documents/pellicule.py`,
-    `python3 ~/Documents/pellicule.py install ${base}pellicule.py`,
+    `curl -fsSL --connect-timeout 10 -m 60 ${base}pellicule.py -o ~/Documents/pellicule-neuf.py`,
+    `python3 ~/Documents/pellicule-neuf.py install ${base}pellicule.py`,
   ]);
   await page.getByText('touche «\u00a0Ouvrir').first().waitFor();
   await shot(page, '3-moteur-envoye');
@@ -151,7 +161,10 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.locator('#links').fill('https://youtu.be/aqz-KE-bpKQ');
   await leaveAndReturn(page);
   assert.equal(await page.locator('#videos li').count(), 2);
-  assert.ok(await page.locator('#notice').isHidden());
+  await page.locator('#notice').waitFor({ state: 'hidden' });
+  // Lien déjà là, presse-papiers vide : on le dit
+  await page.locator('#links').fill('https://youtu.be/aqz-KE-bpKQ');
+  await page.getByText('Déjà dans la liste').waitFor();
 
   // 5. Mémoire, reprise, retrait, frappe au clavier, erreurs
   await page.reload();
@@ -161,6 +174,9 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   assert.equal(await page.locator('#videos li').count(), 1);
   await page.getByRole('button', { name: 'Retirer la vidéo 1' }).click();
   assert.ok(await page.locator('#go').isDisabled());
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  await page.getByRole('button', { name: 'Coller' }).click();
+  await page.getByText('Rien à coller').waitFor();
   await page.locator('#links').pressSequentially('https://youtu.be/aqz-KE-bpKQ?si=abc');
   assert.equal(await page.locator('#links').inputValue(), 'https://youtu.be/aqz-KE-bpKQ?si=abc');
   await page.keyboard.press('Enter');
@@ -180,6 +196,14 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   page = await open('iPhone 15', { serviceWorkers: 'allow' }, ready);
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.waitForFunction(async () => (await (await caches.open('pellicule-1')).keys()).length >= 7);
+  // Nouvelle version en ligne, script lent : jamais de mélange, et la nouvelle finit par s'afficher
+  const versions = () => page.evaluate(() => [document.documentElement.dataset.version, String(window.scriptVersion)]);
+  version = 2; slowScript = 1500;
+  await page.goto(base);
+  assert.deepEqual(await versions(), ['1', '1']);
+  await page.waitForFunction(() => document.documentElement.dataset.version === '2' && window.scriptVersion === 2, null, { timeout: 9000 });
+  assert.ok(await page.locator('#app').isVisible());
+  slowScript = 0;
   silent = true;
   await page.goto(base, { timeout: 15000, waitUntil: 'domcontentloaded' });
   await page.locator('#app').waitFor({ timeout: 8000 });

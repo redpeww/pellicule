@@ -34,6 +34,10 @@ yt-dlp vient de PyPI. L'empreinte SHA-256 publiée par PyPI est vérifiée pour 
 
 Ne télécharge que ce que tu as le droit de garder : tes vidéos, celles sous licence libre, ou avec l'accord de leur auteur.
 
+## Publication
+
+Chaque envoi sur `main` lance les tests, puis `publier.sh` copie `docs/` sur la branche `gh-pages`, que GitHub Pages met en ligne. L'app installée garde une version entière en mémoire et prend la nouvelle dès qu'elle est complète.
+
 ## Tests
 
 ```sh

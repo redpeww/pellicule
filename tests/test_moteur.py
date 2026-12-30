@@ -129,12 +129,52 @@ class Updates(Base):
             with self.assertRaises(Exception):
                 p.update_self()
             self.assertEqual(me.read_bytes(), current)
-        newer = current.replace(b'VERSION = "1.0.0"', b'VERSION = "1.0.1"')
+        newer = current.replace(b'VERSION = "', b'VERSION = "9.')
         self.patch("fetch", lambda url, timeout=0: newer if "exemple" in url else PyPI()(url))
         p.refresh()
         self.assertEqual(me.read_bytes(), newer)
         self.assertTrue(p.load_state()["relancer"])
         self.assertFalse(p.update_self())
+
+    def test_new_file_takes_the_place_of_the_old_one(self):
+        self.patch("fetch", PyPI())
+        self.patch("ffmpeg_works", lambda: True)
+        self.patch("load_ytdlp", lambda repair=True: SimpleNamespace(version=SimpleNamespace(__version__="1.0")))
+        p.HOME.mkdir(parents=True)
+        fresh = p.HOME / "pellicule-neuf.py"
+        fresh.write_text("neuf")
+        (p.HOME / "pellicule.py").write_text("ancien")
+        self.patch("__file__", str(fresh))
+        self.assertEqual(p.main(["install"]), 0)
+        self.assertEqual((p.HOME / "pellicule.py").read_text(), "neuf")
+        self.assertFalse(fresh.exists())
+
+    def test_a_cut_file_does_nothing(self):
+        """Quel que soit l'endroit de la coupure, l'ancien moteur reste en place."""
+        import subprocess
+        whole = (ROOT / "docs/pellicule.py").read_bytes()
+        p.HOME.mkdir(parents=True)
+        old, fresh = p.HOME / "pellicule.py", p.HOME / "pellicule-neuf.py"
+        old.write_text("ancien")
+        start = whole.index(b'if __name__ == "__main__":')
+        for size in (0, 700, len(whole) // 2, start, start + 30):
+            fresh.write_bytes(whole[:size])
+            subprocess.run([sys.executable, str(fresh), "install"], capture_output=True, timeout=20,
+                           env={**os.environ, "PELLICULE_HOME": str(p.HOME / "x"), "HTTPS_PROXY": "http://localhost:9"})
+            self.assertEqual(old.read_text(), "ancien", size)
+
+    def test_silent_network_is_reported_quickly(self):
+        import socket
+        with socket.create_server(("localhost", 0)) as mute:  # accepte, ne répond jamais
+            real = p.fetch
+            self.patch("fetch", lambda url, timeout: real(f"http://localhost:{mute.getsockname()[1]}/", 0.3))
+            with mock.patch.dict(os.environ, {"no_proxy": "localhost"}), \
+                    self.assertRaisesRegex(p.Problem, "Pas de connexion"):
+                p.check_network()
+        error = p.Problem("refusé")
+        error.__cause__ = p.urllib.error.HTTPError("", 429, "", {}, None)
+        self.patch("fetch", mock.Mock(side_effect=error))
+        p.check_network()  # YouTube répond : le réseau marche
 
     def test_ignores_an_unsafe_source(self):
         fetch = self.patch("fetch", mock.Mock())
@@ -188,6 +228,7 @@ class Download(Base):
         super().setUp()
         self.patch("refresh", mock.Mock(return_value=False))
         self.patch("load_ytdlp", mock.Mock())
+        self.patch("check_network", mock.Mock())
 
     def fake_fetch(self, *outcomes):
         def run(_engine, video_id, quality, clients, shown):
@@ -222,6 +263,23 @@ class Download(Base):
         self.assertEqual(p.main(["get", f"ids:{VIDEO}"]), 0)
         self.assertEqual(run.calls, 2)
         p.refresh.assert_called_with(force=True)
+
+    def test_advises_to_retry_after_an_update(self):
+        self.fake_fetch(p.Problem("raté"))
+        self.on_iphone(mock.Mock())
+        p.refresh.side_effect = lambda **_: p.save_state({**p.load_state(), "relancer": True})
+        p.main(["get", f"ids:{VIDEO}"])
+        self.assertIn("relance les vidéos à revoir", self.out.getvalue())
+        p.refresh.side_effect = None
+        self.out.truncate(0)
+        p.main(["get", f"ids:{VIDEO}"])
+        self.assertNotIn("relance les vidéos à revoir", self.out.getvalue())
+
+    def test_first_save_warns_about_the_wait(self):
+        self.fake_fetch("Film")
+        self.on_iphone(mock.Mock())
+        p.main(["get", "ids:abcdefghijk,ABCDEFGHIJK"])
+        self.assertEqual(self.out.getvalue().count("deux minutes"), 1)
 
     def test_private_video_is_not_retried(self):
         run = self.fake_fetch(Exception("ERROR: [youtube] x: Private video. Sign in"))

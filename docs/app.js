@@ -17,11 +17,13 @@ function videoIds(text) {
 /* ---------- Commandes envoyées à a-Shell ---------- */
 
 const ENGINE = '~/Documents/pellicule.py';
+const FRESH = '~/Documents/pellicule-neuf.py';
 const engineUrl = () => new URL('pellicule.py', document.baseURI).href;
 const ashell = (command) => 'ashell:' + encodeURIComponent(command);
-// Le moteur retient son adresse : ensuite, il se met à jour lui-même.
+// Le nouveau fichier remplace l'ancien lui-même, donc seulement s'il est arrivé entier.
+// Il retient son adresse : ensuite, il se met à jour seul.
 const installCommand = () =>
-  `curl -fsSL --connect-timeout 10 -m 60 ${engineUrl()} -o ${ENGINE}\npython3 ${ENGINE} install ${engineUrl()}`;
+  `curl -fsSL --connect-timeout 10 -m 60 ${engineUrl()} -o ${FRESH}\npython3 ${FRESH} install ${engineUrl()}`;
 const getCommand = (ids, quality) => `python3 ${ENGINE} get -q ${quality} ids:${ids.join(',')}`;
 
 /* ---------- Mémoire ---------- */
@@ -122,13 +124,17 @@ function hint(text) {
 function readLinks() {
   const text = links.value.trim();
   const found = videoIds(text);
+  if (text) notice('');
   if (found.length) {
+    const known = found.every((id) => ids.includes(id));
     setIds([...ids, ...found]);
     links.value = '';
     links.blur();
-    notice('');
+    hint('');
+    if (known) $('#hint').textContent = 'Déjà dans la liste.';
+    return;
   }
-  hint(!text || found.length ? '' : /list=/.test(text)
+  hint(!text ? '' : /list=/.test(text)
     ? 'C’est une playlist. Ouvre une de ses vidéos et copie son lien.'
     : 'Pas de vidéo YouTube dans ce texte. Dans YouTube, touche Partager, puis Copier le lien.');
 }
@@ -189,9 +195,13 @@ function openAshell(command, tell, onLeave) {
     tell('Toujours ici\u00a0? Vérifie que a-Shell mini est installé, puis réessaie.');
   }, 8000);
   signal.addEventListener('abort', () => clearTimeout(timer));
-  // « click » et pas « pointerdown » : effacer le message pendant l'appui déplacerait les boutons.
-  for (const type of ['click', 'input']) {
-    document.addEventListener(type, () => { waiting.abort(); tell(''); }, { signal, capture: true });
+  // Le message s'efface après l'appui, pas pendant : sinon les boutons bougent sous le doigt.
+  const mine = waiting;
+  for (const type of ['pointerup', 'pointercancel', 'input']) {
+    document.addEventListener(type, () => {
+      mine.abort();
+      setTimeout(() => { if (waiting === mine) tell(''); }, 400);
+    }, { signal, capture: true });
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') return;
@@ -228,6 +238,7 @@ const actions = {
     try {
       links.value = (await navigator.clipboard.readText()).trim();
       readLinks();
+      if (!links.value && !ids.length) hint('Rien à coller. Copie d’abord un lien dans YouTube.');
     } catch { links.focus(); }
   },
   download: () => {
@@ -238,7 +249,7 @@ const actions = {
       setIds([]);
       hint('');
       drawHistory();
-      notice('Envoyé à a-Shell. La vidéo est dans Photos quand il affiche «\u00a0Terminé\u00a0».');
+      notice('Envoyé à a-Shell. La vidéo est dans Photos quand il affiche «\u00a0Terminé\u00a0». Sinon, touche Reprendre.');
     });
   },
 };
@@ -263,4 +274,10 @@ setIds(ids);
 hint('');
 draw();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Une nouvelle version arrive entière en arrière-plan : on l'affiche si personne n'a encore rien touché.
+if ('serviceWorker' in navigator) {
+  let calm = !!navigator.serviceWorker.controller;
+  document.addEventListener('pointerdown', () => { calm = false; }, { once: true, capture: true });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (calm) location.reload(); calm = false; });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

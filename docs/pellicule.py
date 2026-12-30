@@ -24,7 +24,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 HOME = Path(os.environ.get("PELLICULE_HOME") or Path.home() / "Documents" / "Pellicule")
 LIB = HOME / "moteur"
 TMP = HOME / "en-cours"
@@ -130,11 +130,20 @@ def fetch(url, timeout=30):
             request = urllib.request.Request(url, headers={"User-Agent": f"Pellicule/{VERSION}"})
             with urllib.request.urlopen(request, timeout=timeout, context=context) as reply:
                 return reply.read()
-        except (ssl.SSLError, urllib.error.URLError) as exc:
+        except OSError as exc:  # SSLError, URLError, délai dépassé…
             error = exc
             if not isinstance(getattr(exc, "reason", exc), ssl.SSLError):
                 break
-    raise Problem(explain(error)[0])
+    raise Problem(explain(error)[0]) from error
+
+
+def check_network():
+    """Un réseau connecté mais muet se voit ici en 10 secondes, pas après 10 minutes d'essais."""
+    try:
+        fetch("https://www.youtube.com/generate_204", timeout=10)
+    except Problem as problem:
+        if not isinstance(problem.__cause__, urllib.error.HTTPError):  # une réponse, même mauvaise, suffit
+            raise
 
 
 def load_state():
@@ -204,7 +213,7 @@ def update_self():
 
     La nouvelle version sert au prochain lancement.
     """
-    source, me = load_state().get("source") or "", Path(__file__).resolve()
+    source, me = load_state().get("source") or "", Path(__file__).resolve().with_name("pellicule.py")
     if not re.match(r"https://|http://localhost:", source):
         return False
     data = fetch(source, timeout=15)
@@ -313,6 +322,8 @@ class Quiet:
     """yt-dlp parle beaucoup, en anglais : on n'affiche que nos messages."""
 
     def debug(self, message):
+        if "Retrying" in message:
+            live("YouTube tarde à répondre, nouvel essai…")
         if os.environ.get("PELLICULE_DEBUG"):
             print(message, file=sys.stderr)
 
@@ -359,7 +370,7 @@ def options(folder, quality, clients):
         "compat_opts": {"no-certifi"} if env_ca and os.path.isfile(env_ca) else set(),
         "logger": Quiet(), "quiet": True, "no_warnings": True, "noprogress": True,
         "color": "never", "noplaylist": True, "updatetime": False, "cachedir": False,
-        "retries": 10, "fragment_retries": 10, "socket_timeout": 20,
+        "retries": 10, "fragment_retries": 10, "socket_timeout": 15,
     }
 
 
@@ -426,6 +437,7 @@ def fetch_with_rescue(video_id, quality):
             time.sleep(float(os.environ.get("PELLICULE_PAUSE", 2)))
             if attempt == 1:
                 refresh(force=True)
+        check_network()
         try:
             return fetch_video(load_ytdlp(), video_id, quality, clients, shown)
         except (KeyboardInterrupt, Problem):
@@ -598,9 +610,12 @@ def store(path, title):
     name = file_name(title) + ".mp4"
     reason = "Photos n'existe que sur iPhone."
     if on_ios():
+        if not load_state().get("photos"):
+            say("La première fois, Photos peut mettre deux minutes : reste ici.", DIM)
         live("Enregistrement dans Photos…")
         try:
             Photos().save(path, name)
+            save_state({**load_state(), "photos": True})
             say("✓ Enregistrée dans Photos", GREEN)
             return True
         except Problem as exc:
@@ -643,6 +658,11 @@ def ffmpeg_works():
 
 
 def cmd_install(source=""):
+    # Téléchargé à côté, ce fichier prend la place de l'ancien seulement s'il est arrivé entier :
+    # coupé, il n'aurait pas pu arriver jusqu'ici.
+    me = Path(__file__).resolve()
+    if me.name != "pellicule.py":
+        me.replace(me.with_name("pellicule.py"))
     if source:
         save_state({**load_state(), "source": source})
     say("Pellicule — préparation", BOLD)
@@ -676,8 +696,8 @@ def cmd_get(text, quality):
         raise Problem("Aucune vidéo YouTube dans ce lien." + (
             " Pour une playlist, ouvre une vidéo et copie son lien." if "list=" in text else ""))
     clean_leftovers()
-    refresh()
     save_state({**load_state(), "relancer": False})
+    refresh()
     saved = failed = 0
     for number, video_id in enumerate(ids, 1):
         if len(ids) > 1:
