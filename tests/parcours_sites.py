@@ -82,6 +82,50 @@ def sound_breaks(path):
 
 
 PHOTOS = ["aac/mp4a", "h264/avc1"]
+def one(name, video, audio, side=None, ext="mp4", **more):
+    return {"format_id": name, "url": f"https://exemple.fr/{name}", "vcodec": video, "acodec": audio, "ext": ext,
+            **({"width": side, "height": side * 16 // 9} if side else {}), **more}
+
+
+# Formats tels que chaque site les présente, puis ce que le moteur doit prendre (1080p, 720p, MP3).
+CHOICES = {
+    "Instagram": ([one("0", None, None), one("1", None, None), one("v720", "avc1.64001f", "none", 720),
+                   one("v1080", "avc1.640028", "none", 1080), one("vp9", "vp09.00.40.08", "none", 1080),
+                   one("a", "none", "mp4a.40.5", ext="m4a")], "v1080+a", "v720+a", "a"),
+    "Instagram muette": ([one("0", None, "none"), one("v640", "avc1.42c01f", "none", 640)], "v640", "v640", "0"),
+    "TikTok": ([one("audio", "none", "aac", ext="m4a"), one("download", "h264", "aac", preference=-2),
+                one("h264_540p", "h264", "aac", 576), one("bytevc1_1080p", "h265", "aac", 1080)],
+               "bytevc1_1080p", "h264_540p", "h264_540p"),
+    "X": ([one("http-832", None, None, 360), one("http-2176", None, None, 720), one("hls-2176", "avc1.4d0020", "none", 720),
+           one("hls-audio", "none", "mp4a.40.2")], "hls-2176+hls-audio", "hls-2176+hls-audio", "hls-audio"),
+    "YouTube intégrée": ([one("av1", "av01.0.08M.08", "none", 1080), one("vp9", "vp9", "none", 1080, "webm"),
+                          one("avc", "avc1.640028", "none", 1080), one("avc720", "avc1.64001f", "none", 720),
+                          one("opus", "none", "opus", ext="webm"), one("m4a", "none", "mp4a.40.2", ext="m4a")],
+                         "avc+m4a", "avc720+m4a", "m4a"),
+    "Wikimedia": ([one("480", "vp9", "opus", 480, "webm"), one("720", "vp9", "opus", 720, "webm"),
+                   one("liste", None, None, 1080, "mpd")], "720", "720", "480"),
+    # Le moteur propose alors le MP3, puisqu'il n'y a pas d'image.
+    "photos avec musique": ([one("audio", "none", "aac", ext="m4a")], "audio", "audio", "audio"),
+}
+
+
+def check_choices(home):
+    """Le vrai yt-dlp, avec les réglages du moteur, choisit-il l'image et le son attendus ?"""
+    os.environ["PELLICULE_HOME"] = str(home)
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(ROOT / "docs"))
+    import pellicule
+    yt_dlp = pellicule.load_ytdlp()
+    for site, (formats, *expected) in CHOICES.items():
+        for (quality, audio), wanted in zip(((1080, False), (720, False), (1080, True)), expected):
+            job = pellicule.Job("https://exemple.fr/v", quality, audio)
+            with yt_dlp.YoutubeDL(pellicule.options(job, pellicule.CLIENTS, pellicule.Quiet())) as ydl:
+                info = {"id": "v", "title": "v", "extractor": "x", "webpage_url": job.link, "formats": [dict(f) for f in formats]}
+                got = ydl.process_ie_result(info, download=False)["format_id"]
+            assert got == wanted, f"{site} {quality} {'MP3' if audio else 'MP4'} : {got} au lieu de {wanted}"
+    return f"choix des formats : {', '.join(CHOICES)}"
+
+
 CASES = [  # page, options, fichier attendu, contenu attendu, ou message d'erreur attendu
     ("simple", [], "videos/Ma vidéo.mp4", PHOTOS),
     ("script", [], "videos/Reportage & suite.mp4", PHOTOS),
@@ -140,6 +184,7 @@ def main():
             base = folder / "base"
             out = pellicule(base, "install", f"http://localhost:{docs.server_port}/pellicule.py")
             assert "Moteur prêt" in out, out
+            print(check_choices(base))
             cases = [(n, *case) for n, case in enumerate(CASES)]
             groups = [[case] for case in cases if "mp3" not in case[2]] + [[case for case in cases if "mp3" in case[2]]]
             with ThreadPoolExecutor(4) as pool:  # a-Shell n'encode qu'un MP3 à la fois
