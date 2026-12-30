@@ -146,6 +146,7 @@ CASES = [  # page, options, fichier attendu, contenu attendu, ou message d'erreu
     ("simple", ["-f", "mp3"], "MP3/Ma vidéo.mp3", ["mp3/[0][0][0][0]"]),
     ("longue", ["-f", "mp3"], "MP3/Longue.mp3", ["mp3/[0][0][0][0]"]),  # plusieurs tranches de 30 secondes
     ("webm", ["-f", "mp3"], "MP3/Ancien format.mp3", ["mp3/[0][0][0][0]"]),
+    ("deux", ["-f", "mp3"], "MP3/Deux (2).mp3", ["mp3/[0][0][0][0]"]),
     ("muette", ["-f", "mp3"], None, "pas de son"),
     ("ecouter", [], "videos/Article lu (2).mp4", PHOTOS),
     ("ecouter-apres", [], "videos/Article vu (1).mp4", PHOTOS),
@@ -190,12 +191,19 @@ def main():
             home.mkdir()
             (home / "moteur").symlink_to(base / "moteur")
             (home / "etat.json").write_text((base / "etat.json").read_text())
-            out = pellicule(home, "get", *extra, f"http://127.0.0.1:{site.server_port}/{page}")
+            command = ("get", *extra, f"http://127.0.0.1:{site.server_port}/{page}")
+            out = pellicule(home, *command)
             if expected is None:
                 assert content in out, (page, extra, out[-600:])
                 return f"{page} : {content}"
             assert (home / expected).is_file(), (page, extra, [str(f) for f in home.rglob("*.mp*")], out[-900:])
             # Sans Photos, sur cet ordinateur, chaque vidéo gardée dans Fichiers compte aussi comme « à revoir ».
+            if extra and page == "deux":  # à moitié réussie : la relancer ne crée pas de doublon
+                assert "1 enregistrée(s), 1 à revoir." in out, out
+                out = pellicule(home, *command)
+                assert "Déjà rangée : Deux (2)" in out and "0 enregistrée(s), 1 à revoir." in out, out
+                assert len(list((home / "MP3").iterdir())) == 1, list((home / "MP3").iterdir())
+                out = "Terminé."
             wanted = "Terminé." if extra else f"0 enregistrée(s), {TO_REVIEW.get(page, 1)} à revoir."
             assert wanted in out, (page, extra, wanted, out[-900:])
             kinds, seconds, tags = streams(home / expected)

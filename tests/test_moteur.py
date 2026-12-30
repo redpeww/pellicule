@@ -461,7 +461,7 @@ class Conversion(Base):
         with self.assertRaisesRegex(p.Problem, "pas le bon"):
             p.mp3_encoder()
         self.patch("refresh", lambda force: p.save_state({**p.load_state(), "relancer": True}))
-        with self.assertRaisesRegex(p.Problem, "relance"):  # l'encodeur en ligne va avec un moteur plus récent
+        with self.assertRaisesRegex(p.Problem, "a changé"):  # l'encodeur en ligne va avec un moteur plus récent
             p.mp3_encoder()
         fetch = self.patch("fetch", mock.Mock(return_value=real))
         for _ in range(2):

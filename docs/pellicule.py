@@ -466,6 +466,13 @@ class Job:
         self.folder = TMP / f"{name}-{'mp3' if audio else quality}"
         self.shown, self.done = set(), set()
         self.found, self.saved, self.refused, self.ignored = 1, 0, 0, 0
+        # Vidéos déjà rangées par un passage précédent, interrompu ou réussi à moitié : pas de doublon dans Photos.
+        self.record = self.folder / "rangees.txt"
+        self.before = set(self.record.read_text().split()) if self.record.is_file() else set()
+
+    def stored(self, key):
+        with open(self.record, "a") as record:
+            record.write(key + "\n")
 
 
 def options(job, clients, quiet):
@@ -575,12 +582,17 @@ def fetch_videos(yt_dlp, job, clients):
         found = find_videos(ydl, job, quiet)
         job.found = len(found)
         if len(found) > 1 and not job.shown:
-            say(f"{len(found)} vidéos dans ce lien" + (f" (maximum {MOST})" if len(found) >= MOST else ""), DIM)
+            say(f"{len(found)} éléments dans ce lien" + (f" (maximum {MOST})" if len(found) >= MOST else ""), DIM)
         for info in found:
             # Nom sans espace ni signe spécial : il passe par le terminal d'a-Shell.
             key = job.link if is_youtube(job.link) else hashlib.sha256(
                 f"{info.get('extractor')} {info.get('id')}".encode()).hexdigest()[:16]
             if key in job.done:
+                continue
+            if key in job.before:
+                say(f"Déjà rangée : {shorten(info.get('title') or job.site, width() - 15)}", DIM)
+                job.done.add(key)
+                job.ignored += 1
                 continue
             try:
                 progress.start(announce(job, key, info))
@@ -642,6 +654,8 @@ def run(job):
                     kept = store_sound(path, info) if job.audio else store(
                         path if is_youtube(job.link) else fit_for_photos(path), info["title"])
                     job.saved, job.refused = job.saved + kept, job.refused + (not kept)
+                    if kept:
+                        job.stored(key)
                 except NoPicture as exc:  # un lecteur audio à côté de la vidéo n'est pas un échec
                     sound_only = exc
                     job.ignored += 1
@@ -650,7 +664,7 @@ def run(job):
                     job.refused += 1
                     say(f"✗ {exc if isinstance(exc, Problem) else explain(exc, job.site)[0]}", RED)
                 job.done.add(key)
-            if sound_only and not job.saved + job.refused:
+            if sound_only and not job.saved + job.refused + len(job.before):
                 raise sound_only
             return
         except (KeyboardInterrupt, Problem):
@@ -733,7 +747,7 @@ def mp3_encoder():
                 refresh(force=True)
             except Problem:
                 pass
-            raise Problem("Pellicule vient de se mettre à jour : relance ce MP3." if load_state().get("relancer")
+            raise Problem("L'encodeur MP3 a changé." if load_state().get("relancer")
                           else "L'encodeur MP3 reçu n'est pas le bon. Réessaie dans dix minutes.")
         LIB.mkdir(parents=True, exist_ok=True)
         path.with_suffix(".tmp").write_bytes(data)
@@ -1075,7 +1089,7 @@ def cmd_get(text, quality, audio=False):
         if load_state().get("relancer"):
             say("Pellicule vient de se mettre à jour : relance les vidéos à revoir.", YELLOW)
         return 1
-    say("Terminé." if saved == 1 else f"Terminé : {saved} {'MP3' if audio else 'vidéos'}.", BOLD)
+    say("Terminé." if saved <= 1 else f"Terminé : {saved} {'MP3' if audio else 'vidéos'}.", BOLD)
     shell(f"openurl shareddocuments://{urllib.parse.quote(str(MUSIC.resolve()))}" if audio
           else "openurl photos-redirect://")
     return 0
