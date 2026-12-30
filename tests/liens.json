@@ -32,5 +32,10 @@
   ["https://localhost/video", []],
   ["file:///etc/passwd", []],
   ["ftp://exemple.fr/x.mp4", []],
-  ["exemple.fr", []]
+  ["exemple.fr", []],
+  ["tiktok.com/@a/video/1", ["https://tiktok.com/@a/video/1"]],
+  ["Va voir youtu.be/abcdefghijk !", ["abcdefghijk"]],
+  ["youtube.com/playlist?list=PL1", []],
+  ["et/ou", []],
+  ["voir exemple.fr/a. Puis x.com/b/status/2", ["https://exemple.fr/a", "https://x.com/b/status/2"]]
 ]

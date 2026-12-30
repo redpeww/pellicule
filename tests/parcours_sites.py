@@ -30,6 +30,14 @@ PAGES = {
     "deux": '<title>Deux</title><video src="/absente.mp4"></video><video src="/h264.mp4"></video>',
     "muette": '<title>Sans son</title><video src="/muette.mp4"></video>',
     "longue": '<title>Longue</title><video src="/longue.mov"></video>',
+    # Un lecteur « écouter l'article » ou un fichier abîmé ne cache pas la vidéo.
+    "ecouter": '<title>Article lu</title><audio src="/son.mp3"></audio><video src="/h264.mp4"></video>',
+    "ecouter-apres": '<title>Article vu</title><video src="/h264.mp4"></video><audio src="/son.mp3"></audio>',
+    "son": '<title>Que du son</title><audio src="/son.mp3"></audio>',
+    "abime": '<title>Panne</title><video src="/abime.mp4"></video><video src="/h264.mp4"></video><video src="/vp9.webm"></video>',
+    "lecteurs": '<title>Deux lecteurs</title><iframe src="/en-panne"></iframe><iframe src="/integre"></iframe>',
+    "dossier/relatif": '<title>Relatif</title><script>play({file: "../h264.mp4"})</script>',
+    "piege": '<title>Pi&#27;]52;c;cGllZ2U=&#7;ge&#27;[2J</title><video src="/h264.mp4"></video>',
     "texte": "<title>Rien</title><p>Pas de vidéo ici.</p>",
 }
 
@@ -60,6 +68,8 @@ def make_videos(folder):
     # Son non compressé : le moindre saut dans le MP3 vient alors de la conversion.
     ffmpeg(*h264[:4], "-c:a", "pcm_s16le", "longue.mov", seconds=95, rate=1)
     ffmpeg("-an", *h264[:4], "muette.mp4")
+    ffmpeg("-vn", "-c:a", "libmp3lame", "son.mp3")
+    (folder / "abime.mp4").write_bytes(b"pas une video" * 1000)
     ffmpeg("-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus", "vp9.webm")
     ffmpeg("-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-tag:v", "hev1", "-c:a", "aac", "hev1.mp4")
 
@@ -137,9 +147,20 @@ CASES = [  # page, options, fichier attendu, contenu attendu, ou message d'erreu
     ("longue", ["-f", "mp3"], "MP3/Longue.mp3", ["mp3/[0][0][0][0]"]),  # plusieurs tranches de 30 secondes
     ("webm", ["-f", "mp3"], "MP3/Ancien format.mp3", ["mp3/[0][0][0][0]"]),
     ("muette", ["-f", "mp3"], None, "pas de son"),
+    ("ecouter", [], "videos/Article lu (2).mp4", PHOTOS),
+    ("ecouter-apres", [], "videos/Article vu (1).mp4", PHOTOS),
+    ("son", [], None, "Ce lien ne contient que du son"),
+    ("abime", [], "videos/Panne (2).mp4", PHOTOS),
+    ("abime", [], "videos/Panne (3).mp4", PHOTOS),
+    ("lecteurs", [], "videos/Deux lecteurs.mp4", PHOTOS),
+    ("dossier/relatif", [], "videos/Relatif.mp4", PHOTOS),
+    ("piege", [], "videos/Pi ]52;c;cGllZ2U= ge [2J.mp4", PHOTOS),
     ("texte", [], None, "Aucune vidéo à télécharger sur cette page"),
     ("nulle-part", [], None, "Vidéo introuvable"),
 ]
+
+
+TO_REVIEW = {"deux": 2, "abime": 3}  # un son seul à côté d'une vidéo n'est pas compté
 
 
 def main():
@@ -160,7 +181,9 @@ def main():
         def pellicule(home, *args):
             done = subprocess.run([sys.executable, ROOT / "docs/pellicule.py", *args], stdout=subprocess.PIPE, text=True,
                                   env={**env, "PELLICULE_HOME": str(home)}, timeout=120)
-            return re.sub(r"\033\[[0-9;]*[mK]", "", done.stdout)
+            out = re.sub(r"\033\[[0-9;]*[mK]", "", done.stdout)
+            assert not re.search(r"[\x00-\x09\x0b\x0c\x0e-\x1f\x7f-\x9f]", out), ascii(out[-600:])
+            return out
 
         def check(number, page, extra, expected, content):
             home = folder / f"essai-{number}"
@@ -172,6 +195,9 @@ def main():
                 assert content in out, (page, extra, out[-600:])
                 return f"{page} : {content}"
             assert (home / expected).is_file(), (page, extra, [str(f) for f in home.rglob("*.mp*")], out[-900:])
+            # Sans Photos, sur cet ordinateur, chaque vidéo gardée dans Fichiers compte aussi comme « à revoir ».
+            wanted = "Terminé." if extra else f"0 enregistrée(s), {TO_REVIEW.get(page, 1)} à revoir."
+            assert wanted in out, (page, extra, wanted, out[-900:])
             kinds, seconds, tags = streams(home / expected)
             length = 95 if page == "longue" else 5
             assert kinds == content and length - 0.1 <= seconds <= length + 0.4, (page, extra, kinds, seconds)

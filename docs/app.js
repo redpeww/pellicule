@@ -7,6 +7,8 @@ const YOUTUBE = /^https?:\/\/([\w-]+\.)*(youtube(-nocookie)?\.com|youtu\.be)([:/
 // Deux liens collés l'un à l'autre sont séparés ; un lien passé en paramètre (?u=https://…) reste entier.
 const WEB = /https?:\/\/(?:[=/]https?:\/\/|(?!https?:\/\/)[^\s"'<>])+/gi;
 
+const BARE = /(?:^|\s)((?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s"'<>]+)/gi; // adresse tapée sans https://
+
 const unique = (list) => [...new Set(list)];
 
 function decode(text) {
@@ -21,7 +23,7 @@ function decode(text) {
 
 /* Une vidéo YouTube est désignée par son identifiant (11 signes), les autres par leur adresse. */
 function videoLinks(text) {
-  if (!text.match(WEB)) text = decode(text);
+  if (!text.match(WEB)) text = decode(text).replace(BARE, ' https://$1');
   return unique((text.match(WEB) || [text]).flatMap((url) => {
     const ids = [...decode(url).matchAll(VIDEO)].map((match) => match[1]);
     if (ids.length || YOUTUBE.test(url)) return ids;
@@ -41,7 +43,7 @@ function describe(link) {
     const path = decode(pathname).replace(/\/$/, '');
     if (!site) return hostname.replace(/^www\./, '') + path;
     const author = path.match(/^\/@?([^/]+)\/(?:status|video|photo)\//)?.[1];
-    return `${site} · ${author ? `@${author}` : path.split('/').pop()}`;
+    return `${site} · ${author && author !== 'i' ? `@${author}` : path.split('/').pop()}`;
   } catch { return link; }
 }
 

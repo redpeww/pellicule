@@ -185,7 +185,7 @@ class Updates(Base):
         import socket
         with socket.create_server(("localhost", 0)) as mute:  # accepte, ne répond jamais
             real = p.fetch
-            self.patch("fetch", lambda url, timeout, site: real(f"http://localhost:{mute.getsockname()[1]}/", 0.3))
+            self.patch("fetch", lambda url, timeout: real(f"http://localhost:{mute.getsockname()[1]}/", 0.3))
             with mock.patch.dict(os.environ, {"no_proxy": "localhost"}), \
                     self.assertRaisesRegex(p.Problem, "Pas de connexion"):
                 p.check_network(VIDEO)
@@ -195,7 +195,8 @@ class Updates(Base):
         p.check_network(VIDEO)  # YouTube répond : le réseau marche
         self.patch("fetch", mock.Mock(side_effect=[p.Problem("microcoupure"), b""]))
         p.check_network("https://exemple.fr/a/b?c")
-        self.assertEqual(p.fetch.call_args.args, ("https://exemple.fr/robots.txt",))
+        for call in p.fetch.call_args_list:  # un site qui filtre les inconnus passerait pour muet
+            self.assertNotIn("exemple.fr", call.args[0])
 
     def test_ignores_an_unsafe_source(self):
         fetch = self.patch("fetch", mock.Mock())
@@ -424,12 +425,12 @@ class Conversion(Base):
                 ("v.mp4", h264, aac, None),
                 ("v.mp4", h264, "", None),
                 ("v.mp4", "hevc (Main) (hvc1 / 0x31637668), yuv420p(tv), 1080x1920", aac, None),
-                ("v.mp4", "hevc (Main) (hev1 / 0x31766568), yuv420p(tv), 1080x1920", aac, "-c:v copy -tag:v hvc1 -c:a copy"),
-                ("v.ts", h264, aac, "-c:v copy -c:a copy"),
-                ("v.mp4", h264, "mp3 (mp4a / 0x6134706D)", "-c:v copy -c:a aac -b:a 160k"),
-                ("v.mp4", h264.replace("yuv420p", "yuv444p"), aac, "-b:v 5M -c:a copy"),
-                ("v.webm", "vp9 (Profile 0), yuv420p(tv), 1920x1080", "opus, 48000 Hz", "-b:v 8M -c:a aac -b:a 160k"),
-                ("v.webm", "vp8, yuv420p, 270x480", "vorbis", "-b:v 2500k -c:a aac -b:a 160k")):
+                ("v.mp4", "hevc (Main) (hev1 / 0x31766568), yuv420p(tv), 1080x1920", aac, "-c:v copy -tag:v hvc1 -map 0:a:0 -c:a copy"),
+                ("v.ts", h264, aac, "-c:v copy -map 0:a:0 -c:a copy"),
+                ("v.mp4", h264, "mp3 (mp4a / 0x6134706D)", "-c:v copy -map 0:a:0 -c:a aac -b:a 160k"),
+                ("v.mp4", h264.replace("yuv420p", "yuv444p"), aac, "-b:v 5M -map 0:a:0 -c:a copy"),
+                ("v.webm", "vp9 (Profile 0), yuv420p(tv), 1920x1080", "opus, 48000 Hz", "-b:v 8M -map 0:a:0 -c:a aac -b:a 160k"),
+                ("v.webm", "vp8, yuv420p, 270x480", "vorbis", "-b:v 2500k -map 0:a:0 -c:a aac -b:a 160k")):
             commands = []
             self.patch("describe", lambda path: [video, audio])
             self.patch("ffmpeg", lambda *args: (commands.append(" ".join(map(str, args))), args[-1].write_bytes(mp4(b"ftyp", b"moov", b"mdat"))))
@@ -440,11 +441,12 @@ class Conversion(Base):
                 self.assertEqual((result, commands), (source, []), video)
             else:
                 self.assertIn(expected, commands[0])
+                self.assertNotRegex(commands[0], r"[?*]")  # jokers du terminal d'a-Shell
                 self.assertFalse(source.exists())  # la place n'est pas prise deux fois
 
     def test_failed_conversion(self):
         self.patch("ffmpeg", lambda *args: "")
-        for description, words in ((["vp9, 640x360", ""], "conversion"), (["", "aac"], "Aucune image")):
+        for description, words in ((["vp9, 640x360", ""], "conversion"), (["", "aac"], "que du son"), (["", ""], "illisible")):
             self.patch("describe", lambda path: description)
             with self.assertRaisesRegex(p.Problem, words):
                 p.fit_for_photos(self.video())
@@ -455,7 +457,11 @@ class Conversion(Base):
             p.mp3_encoder()
         p.save_state({"source": "https://exemple.github.io/pellicule/pellicule.py"})
         self.patch("fetch", mock.Mock(return_value=real[:-9]))
+        self.patch("refresh", lambda force: None)
         with self.assertRaisesRegex(p.Problem, "pas le bon"):
+            p.mp3_encoder()
+        self.patch("refresh", lambda force: p.save_state({**p.load_state(), "relancer": True}))
+        with self.assertRaisesRegex(p.Problem, "relance"):  # l'encodeur en ligne va avec un moteur plus récent
             p.mp3_encoder()
         fetch = self.patch("fetch", mock.Mock(return_value=real))
         for _ in range(2):
@@ -472,6 +478,16 @@ class Conversion(Base):
 
 
 class Details(Base):
+    def test_a_title_cannot_drive_the_terminal(self):
+        trap = "Vidéo\033]52;c;cGllZ2U=\007 \033[2J\x9b2J\u202e👨‍👩‍👧\nfin"
+        p.say(trap)
+        p.live(trap)
+        shown = self.out.getvalue().replace("\r\033[K", "")
+        self.assertNotRegex(shown, r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u202e]")
+        self.assertIn("👨‍👩‍👧", shown)
+        self.assertEqual(shown.count("\n"), 1)
+        self.assertNotRegex(p.file_name(trap), r"[\x00-\x1f\x7f-\x9f]")
+
     def test_mp4_check(self):
         path = Path(tempfile.mkdtemp()) / "x.mp4"
         for data, expected in ((mp4(b"ftyp", b"moov", b"mdat"), True), (mp4(b"ftyp", b"mdat"), False),
