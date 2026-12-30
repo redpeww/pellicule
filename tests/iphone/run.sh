@@ -17,10 +17,10 @@ ffmpeg "${source[@]}" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -c:a libopu
 ffmpeg "${source[@]}" -c:v libx265 -x265-params log-level=error -tag:v hev1 -c:a aac "$work/HEVC.mp4"
 ffmpeg "${source[@]}" -an -c:v libx264 -f mpegts "$work/Muette.ts"
 for file in "$work"/{VP9.webm,HEVC.mp4,Muette.ts}; do
-  name=$(basename "$file")
+  title=$(basename "${file%.*}")
   python3 -c 'import pathlib, sys; sys.path.insert(0, "docs"); import pellicule
 print(pellicule.fit_for_photos(pathlib.Path(sys.argv[1])))' "$file" | tail -1 | tr '\r' '\n' | tail -1
-  mv "$work/${name%.*}-photos.mp4" "$work/essai_photos/adaptees/${name%.*}.mp4"
+  mv "$work/$title-photos.mp4" "$work/essai_photos/adaptees/$title.mp4"
 done
 
 python3 "$work/testbed" clone "$work/banc"
@@ -51,7 +51,7 @@ for launch in 1 2; do
   grep -q PHOTOS_OK "$work/sortie.txt"
 done
 each=("Été l'essai 1.mp4:$work/essai_photos/essai.mp4" "Deuxième.mp4:$work/essai_photos/essai.mp4")
-for name in VP9 HEVC Muette; do each+=("$name.mp4:$work/essai_photos/adaptees/$name.mp4"); done
+for title in VP9 HEVC Muette; do each+=("$title.mp4:$work/essai_photos/adaptees/$title.mp4"); done
 python3 tests/iphone/phototheque.py "$data" "${each[@]}" "${each[@]}"
 xcrun simctl openurl "$udid" photos-redirect:// && sleep 12
 xcrun simctl io "$udid" screenshot "$captures/photos.png"
