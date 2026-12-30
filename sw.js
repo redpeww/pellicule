@@ -1,10 +1,11 @@
-// Réseau d'abord, pour recevoir les mises à jour. Copie locale si le réseau échoue ou traîne.
-const CACHE = 'pellicule-1';
-const PATIENCE = 3000;
+// Chaque version du site est gardée entière : la page, le script et le style vont toujours ensemble,
+// et l'app s'ouvre sans réseau. La publication remplace « dev » par le numéro de version.
+const CACHE = 'pellicule-f558dc81b0';
 const FILES = ['./', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));
+  const files = FILES.map((file) => new Request(file, { cache: 'reload' }));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(files)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys()
@@ -15,12 +16,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== location.origin || url.pathname.endsWith('.py')) return;
-  const online = fetch(request).then(async (reply) => {
-    if (reply.ok) await (await caches.open(CACHE)).put(request, reply.clone());
-    return reply;
-  });
-  event.waitUntil(online.catch(() => {}));
-  const saved = () => caches.match(request, { ignoreSearch: true });
-  const slow = new Promise((done) => setTimeout(done, PATIENCE)).then(saved);
-  event.respondWith(Promise.race([online, slow.then((copy) => copy || online)]).catch(async () => (await saved()) || Response.error()));
+  event.respondWith(caches.open(CACHE)
+    .then((cache) => cache.match(request, { ignoreSearch: true }))
+    .then((saved) => saved || fetch(request)));
 });
