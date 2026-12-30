@@ -1,4 +1,4 @@
-'use strict';
+'use strict'; // version pellicule-dev
 
 /* ---------- Liens (mêmes règles que video_ids() dans pellicule.py) ---------- */
 
@@ -236,9 +236,10 @@ const actions = {
   },
   paste: async () => {
     try {
-      links.value = (await navigator.clipboard.readText()).trim();
+      const text = (await navigator.clipboard.readText()).trim();
+      links.value = text;
       readLinks();
-      if (!links.value && !ids.length) hint('Rien à coller. Copie d’abord un lien dans YouTube.');
+      if (!text) hint('Rien à coller. Copie d’abord un lien dans YouTube.');
     } catch { links.focus(); }
   },
   download: () => {

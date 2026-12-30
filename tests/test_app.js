@@ -7,19 +7,18 @@ const ROOT = path.join(__dirname, '..', 'docs');
 const SHOTS = process.argv[2];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 let silent = false; // réseau qui ne répond jamais
-let version = 1, slowScript = 0;
-// Chaque version publiée marque la page et le script, pour voir s'ils vont ensemble.
-const publish = (file, text) => ({
-  'sw.js': () => text.replace('pellicule-dev', `pellicule-${version}`),
-  'index.html': () => text.replace('<html ', `<html data-version="${version}" `),
-  'app.js': () => `${text}\nwindow.scriptVersion = ${version};`,
-}[file]?.() ?? text);
+let version = 1, slowScript = 0, staleScript = false, staleServed = 0; // staleScript : le cache de GitHub sert l'ancien
+const publish = (file, text) => {
+  if (file === 'app.js' && staleScript) staleServed++;
+  const served = `pellicule-${file === 'app.js' && staleScript ? version - 1 : version}`;
+  return text.replace('pellicule-dev', served) + (file === 'app.js' ? `\nwindow.scriptVersion = '${served}';` : '');
+};
 const server = http.createServer((request, reply) => {
   if (silent) return;
   const file = path.join(ROOT, request.url.replace(/^\/pellicule\/?/, '').split('?')[0] || 'index.html');
   if (!file.startsWith(ROOT) || !fs.existsSync(file)) return reply.writeHead(404).end();
   const name = path.basename(file);
-  const body = /\.(js|html)$/.test(name) ? publish(name, fs.readFileSync(file, 'utf8')) : fs.readFileSync(file);
+  const body = /\.(js|html|css)$/.test(name) ? publish(name, fs.readFileSync(file, 'utf8')) : fs.readFileSync(file);
   setTimeout(() => reply.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'text/plain' }).end(body), name === 'app.js' ? slowScript : 0);
 });
 const THUMB = (n) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="hsl(${n} 35% 38%)"/><circle cx="230" cy="70" r="34" fill="hsl(${n + 40} 60% 70%)"/><path d="M0 180 110 80l90 100z" fill="hsl(${n} 40% 24%)"/></svg>`;
@@ -172,6 +171,9 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   // Lien déjà là, presse-papiers vide : on le dit
   await page.locator('#links').fill('https://youtu.be/aqz-KE-bpKQ');
   await page.getByText('Déjà dans la liste').waitFor();
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  await page.getByRole('button', { name: 'Coller' }).click();
+  await page.getByText('Rien à coller').waitFor();
 
   // 5. Mémoire, reprise, retrait, frappe au clavier, erreurs
   await page.reload();
@@ -204,13 +206,27 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.waitForFunction(async () => (await (await caches.open('pellicule-1')).keys()).length >= 7);
   // Nouvelle version en ligne, script lent : jamais de mélange, et la nouvelle finit par s'afficher
-  const versions = () => page.evaluate(() => [document.documentElement.dataset.version, String(window.scriptVersion)]);
+  const versions = () => page.evaluate(() => [document.documentElement.dataset.version, window.scriptVersion]);
   version = 2; slowScript = 1500;
   await page.goto(base);
-  assert.deepEqual(await versions(), ['1', '1']);
-  await page.waitForFunction(() => document.documentElement.dataset.version === '2' && window.scriptVersion === 2, null, { timeout: 9000 });
+  assert.deepEqual(await versions(), ['pellicule-1', 'pellicule-1']);
+  const updated = (name) => page.waitForFunction((v) => document.documentElement.dataset.version === v && window.scriptVersion === v, name, { timeout: 9000 });
+  await updated('pellicule-2');
   assert.ok(await page.locator('#app').isVisible());
   slowScript = 0;
+  // Lot incohérent : refusé, l'app garde sa version, puis se met à jour une fois le lot complet
+  version = 3; staleScript = true;
+  for (let i = 0; i < 2; i++) {
+    const before = staleServed;
+    await page.goto(base);
+    for (let wait = 0; wait < 80 && staleServed === before; wait++) await page.waitForTimeout(100);
+    assert.ok(staleServed > before, "l'ancien script doit avoir été servi");
+    await page.waitForTimeout(500);
+    assert.deepEqual(await versions(), ['pellicule-2', 'pellicule-2']);
+  }
+  staleScript = false;
+  await page.goto(base);
+  await updated('pellicule-3');
   silent = true;
   await page.goto(base, { timeout: 15000, waitUntil: 'domcontentloaded' });
   await page.locator('#app').waitFor({ timeout: 8000 });

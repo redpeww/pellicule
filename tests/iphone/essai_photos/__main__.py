@@ -44,7 +44,7 @@ def main():
         waits.append(time.time() - start)
         print(f"Durée de l'enregistrement : {waits[-1]:.1f} s")
         assert not video.exists(), "la vidéo doit être déplacée, pas copiée"
-    # Le premier attend parfois qu'un simulateur neuf crée sa photothèque, pas le suivant.
+    # Le tout premier peut être long (de 11 à 197 s mesurées, cause inconnue), pas les suivants.
     assert waits[1] < 10, waits
 
     broken = work / "casse.mp4"

@@ -1,11 +1,22 @@
 // Chaque version du site est gardée entière : la page, le script et le style vont toujours ensemble,
-// et l'app s'ouvre sans réseau. La publication remplace « dev » par le numéro de version.
+// et l'app s'ouvre sans réseau. publier.sh remplace « dev » par le numéro de version, partout.
 const CACHE = 'pellicule-dev';
-const FILES = ['./', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
+const MARKED = ['./', 'index.html', 'app.js', 'style.css']; // contiennent le numéro de version
+const FILES = [...MARKED, 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
+
+// GitHub garde chaque fichier dix minutes de son côté : si un ancien arrive dans le lot, on refuse tout.
+// L'app garde alors sa version actuelle et le navigateur réessaie à la prochaine ouverture.
+async function save(cache, file) {
+  const reply = await fetch(file, { cache: 'reload' });
+  if (!reply.ok) throw new Error(`${file} : ${reply.status}`);
+  if (MARKED.includes(file) && !(await reply.clone().text()).includes(CACHE)) throw new Error(`${file} : ancienne version`);
+  await cache.put(file, reply);
+}
 
 self.addEventListener('install', (event) => {
-  const files = FILES.map((file) => new Request(file, { cache: 'reload' }));
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(files)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE)
+    .then((cache) => Promise.all(FILES.map((file) => save(cache, file))))
+    .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys()

@@ -138,12 +138,17 @@ def fetch(url, timeout=30):
 
 
 def check_network():
-    """Un réseau connecté mais muet se voit ici en 10 secondes, pas après 10 minutes d'essais."""
-    try:
-        fetch("https://www.youtube.com/generate_204", timeout=10)
-    except Problem as problem:
-        if not isinstance(problem.__cause__, urllib.error.HTTPError):  # une réponse, même mauvaise, suffit
-            raise
+    """Un réseau connecté mais muet se voit ici en 15 secondes, pas après 10 minutes d'essais."""
+    for last in (False, True):  # une microcoupure ne suffit pas à abandonner
+        try:
+            fetch("https://www.youtube.com/generate_204", timeout=6)
+            return
+        except Problem as problem:
+            if isinstance(problem.__cause__, urllib.error.HTTPError):  # une réponse, même mauvaise, suffit
+                return
+            if last:
+                raise
+            time.sleep(float(os.environ.get("PELLICULE_PAUSE", 2)))
 
 
 def load_state():
@@ -208,6 +213,10 @@ def update_package(name, again=False):
     return True
 
 
+def is_complete(data):
+    return data.rstrip().endswith(b"# fin de pellicule.py")
+
+
 def update_self():
     """Remplace ce fichier par la version en ligne, d'un coup et seulement si elle est complète.
 
@@ -220,7 +229,7 @@ def update_self():
     if data == me.read_bytes():
         return False
     compile(data, "pellicule.py", "exec")
-    if not data.rstrip().endswith(b"# fin de pellicule.py"):
+    if not is_complete(data):
         raise ValueError("fichier incomplet")
     fresh = me.with_suffix(".nouveau")
     fresh.write_bytes(data)
@@ -611,7 +620,7 @@ def store(path, title):
     reason = "Photos n'existe que sur iPhone."
     if on_ios():
         if not load_state().get("photos"):
-            say("La première fois, Photos peut mettre deux minutes : reste ici.", DIM)
+            say("La première fois, Photos peut mettre quelques minutes : reste ici.", DIM)
         live("Enregistrement dans Photos…")
         try:
             Photos().save(path, name)
@@ -658,10 +667,11 @@ def ffmpeg_works():
 
 
 def cmd_install(source=""):
-    # Téléchargé à côté, ce fichier prend la place de l'ancien seulement s'il est arrivé entier :
-    # coupé, il n'aurait pas pu arriver jusqu'ici.
+    # Téléchargé à côté, ce fichier prend la place de l'ancien seulement s'il est arrivé entier.
     me = Path(__file__).resolve()
     if me.name != "pellicule.py":
+        if not is_complete(me.read_bytes()):
+            raise Problem("Téléchargement coupé. Vérifie ta connexion et recommence.")
         me.replace(me.with_name("pellicule.py"))
     if source:
         save_state({**load_state(), "source": source})

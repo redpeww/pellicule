@@ -142,11 +142,17 @@ class Updates(Base):
         self.patch("load_ytdlp", lambda repair=True: SimpleNamespace(version=SimpleNamespace(__version__="1.0")))
         p.HOME.mkdir(parents=True)
         fresh = p.HOME / "pellicule-neuf.py"
-        fresh.write_text("neuf")
-        (p.HOME / "pellicule.py").write_text("ancien")
         self.patch("__file__", str(fresh))
+        for cut in (True, False):
+            fresh.write_text("neuf" if cut else "neuf\n# fin de pellicule.py\n")
+            (p.HOME / "pellicule.py").write_text("ancien")
+            if cut:
+                with self.assertRaisesRegex(p.Problem, "coupé"):
+                    p.main(["install"])
+                self.assertEqual((p.HOME / "pellicule.py").read_text(), "ancien")
+                fresh.unlink()
         self.assertEqual(p.main(["install"]), 0)
-        self.assertEqual((p.HOME / "pellicule.py").read_text(), "neuf")
+        self.assertTrue((p.HOME / "pellicule.py").read_text().startswith("neuf"))
         self.assertFalse(fresh.exists())
 
     def test_a_cut_file_does_nothing(self):
@@ -157,7 +163,7 @@ class Updates(Base):
         old, fresh = p.HOME / "pellicule.py", p.HOME / "pellicule-neuf.py"
         old.write_text("ancien")
         start = whole.index(b'if __name__ == "__main__":')
-        for size in (0, 700, len(whole) // 2, start, start + 30):
+        for size in (0, 700, len(whole) // 2, start, start + 30, len(whole) - 30):
             fresh.write_bytes(whole[:size])
             subprocess.run([sys.executable, str(fresh), "install"], capture_output=True, timeout=20,
                            env={**os.environ, "PELLICULE_HOME": str(p.HOME / "x"), "HTTPS_PROXY": "http://localhost:9"})
@@ -175,6 +181,8 @@ class Updates(Base):
         error.__cause__ = p.urllib.error.HTTPError("", 429, "", {}, None)
         self.patch("fetch", mock.Mock(side_effect=error))
         p.check_network()  # YouTube répond : le réseau marche
+        self.patch("fetch", mock.Mock(side_effect=[p.Problem("microcoupure"), b""]))
+        p.check_network()
 
     def test_ignores_an_unsafe_source(self):
         fetch = self.patch("fetch", mock.Mock())
@@ -279,7 +287,7 @@ class Download(Base):
         self.fake_fetch("Film")
         self.on_iphone(mock.Mock())
         p.main(["get", "ids:abcdefghijk,ABCDEFGHIJK"])
-        self.assertEqual(self.out.getvalue().count("deux minutes"), 1)
+        self.assertEqual(self.out.getvalue().count("quelques minutes"), 1)
 
     def test_private_video_is_not_retried(self):
         run = self.fake_fetch(Exception("ERROR: [youtube] x: Private video. Sign in"))

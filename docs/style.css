@@ -1,4 +1,4 @@
-/* Pellicule : les gris, les cartes et les tailles de texte d'iOS, une seule couleur. */
+/* Pellicule : les gris, les cartes et les tailles de texte d'iOS, une seule couleur. Version pellicule-dev */
 :root {
   color-scheme: light dark;
   --page: #f2f2f7;
@@ -168,7 +168,7 @@ dialog h2:first-of-type { margin-top: 10px; }
 .text li::before { content: counter(help); position: absolute; left: 0; color: var(--soft); font-variant-numeric: tabular-nums; }
 .text .link { margin: 0 -16px -12px; padding: 12px 16px 0; min-height: 56px; border-top: 1px solid var(--line); text-align: left; }
 .text .link:last-child { margin-bottom: -14px; padding-bottom: 12px; }
-.copy { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 10px 10px 10px 14px; border-radius: 12px; background: var(--fill); }
+.copy { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 10px 10px 10px 14px; border-radius: 12px; background: var(--page); }
 .copy code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: .8125rem/1.4 ui-monospace, Menlo, monospace; }
 
 @media (prefers-reduced-motion: no-preference) {
