@@ -4,6 +4,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency: # sur une branche d'essai, seul le dernier envoi compte
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   moteur-et-interface:
     runs-on: ubuntu-latest

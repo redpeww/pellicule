@@ -574,7 +574,7 @@ def fetch_videos(yt_dlp, job, clients):
                 failure = failure or exc
                 continue
             result = next((f for f in sorted(job.folder.glob(f"{key}.*"))
-                           if f.suffix not in (".part", ".ytdl", ".temp")), None)
+                           if f.stem == key and f.suffix not in (".part", ".ytdl")), None)
             if not result or (is_youtube(job.link) and not job.audio and not is_mp4(result)):
                 shutil.rmtree(job.folder, ignore_errors=True)
                 raise Problem("Le fichier obtenu est incomplet. Réessaie.")
