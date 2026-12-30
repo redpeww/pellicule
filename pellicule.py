@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Pellicule : télécharge des vidéos YouTube et les range dans Photos (iPhone).
+"""Pellicule : télécharge la vidéo d'un lien et la range dans Photos (iPhone), ou son MP3 dans Fichiers.
 
 Tourne dans a-Shell ou a-Shell mini. Aucun serveur : l'iPhone parle directement
-à YouTube, assemble l'image et le son, puis enregistre la vidéo dans Photos.
+au site (YouTube, X, TikTok, Instagram, page web), puis assemble l'image et le son.
 
-    python3 pellicule.py install [ADRESSE]  prépare le moteur (une seule fois)
-    python3 pellicule.py get [-q 720] LIENS télécharge un ou plusieurs liens
-    python3 pellicule.py update             met à jour yt-dlp
-    python3 pellicule.py                    demande un lien
+    python3 pellicule.py install [ADRESSE]           prépare le moteur (une seule fois)
+    python3 pellicule.py get [-q 720] [-f mp3] LIENS télécharge un ou plusieurs liens
+    python3 pellicule.py update [NIVEAU]             met à jour, sauf si ce niveau est déjà là
+    python3 pellicule.py                             demande un lien
 """
+import base64
 import hashlib
+import html
 import json
 import os
 import re
@@ -24,11 +26,13 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "2.0.0"
+LEVEL = 2  # ce que l'écran peut demander : 2 = MP3 et liens de tous les sites
 HOME = Path(os.environ.get("PELLICULE_HOME") or Path.home() / "Documents" / "Pellicule")
 LIB = HOME / "moteur"
 TMP = HOME / "en-cours"
 KEPT = HOME / "videos"
+MUSIC = HOME / "MP3"
 STATE = HOME / "etat.json"
 APP = os.environ.get("APPNAME", "a-Shell-mini").replace("-mini", " mini")  # nom affiché par iOS
 
@@ -36,9 +40,18 @@ PACKAGES = ("certifi", "yt-dlp")
 UPDATE_EVERY = 3 * 24 * 3600
 STALE_AFTER = 2 * 24 * 3600
 QUALITIES = (480, 720, 1080)
+MOST = 10  # vidéos par lien : une page de profil en contient parfois des centaines
 
 # iPhone : Photos n'accepte que H.264/HEVC + AAC. YouTube fournit le H.264 jusqu'en 1080p.
 FORMAT = "bv[vcodec^=avc1]+ba[acodec^=mp4a]/b[vcodec^=avc1][acodec^=mp4a]"
+# Ailleurs, certains formats ne disent pas ce qu'ils contiennent. On écarte ceux que Photos refuse à coup
+# sûr, et on les prend quand même s'il n'y a rien d'autre : ils seront convertis.
+FILE = "[ext!~='^(mpd|m3u8|f4m)$']"  # une vraie vidéo, pas la liste de ses morceaux
+PLAYABLE = FILE + "[vcodec!~=?'^(vp|av0?1|theora)'][ext!~='^(webm|ogv)$']"
+ANYWHERE = (f"bv*{PLAYABLE}+ba[acodec!~=?'^(opus|vorbis)']/b{PLAYABLE}/bv*{PLAYABLE}+ba"
+            f"/bv*{FILE}+ba/b{FILE}/bv*{PLAYABLE}/bv*{FILE}")
+# Le format « audio » de TikTok est la musique d'origine, sans la voix : on prend le son de la vidéo.
+SOUND = f"ba[acodec^=mp4a]/ba{FILE}[format_id!=audio]/b{FILE}/ba{FILE}"
 # Ces clients YouTube donnent des liens directs, sans moteur JavaScript.
 # « default » suit les choix de yt-dlp, donc profite de chaque mise à jour.
 CLIENTS = ("default", "ios_producer")
@@ -46,6 +59,10 @@ CLIENTS = ("default", "ios_producer")
 
 class Problem(Exception):
     """Erreur expliquée à l'utilisateur en français."""
+
+
+class NoPicture(Problem):
+    """Le lien ne donne que du son."""
 
 
 # --------------------------------------------------------------------------
@@ -60,13 +77,18 @@ def width():
     return max(24, min(shutil.get_terminal_size((44, 20)).columns, 60))
 
 
+def plain(text):
+    """Retire les caractères invisibles : dans un titre piégé, ils commanderaient le terminal."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]+", " ", str(text))
+
+
 def say(text="", style=""):
-    print(f"\r\033[K{style}{text}{END if style else ''}", flush=True)
+    print(f"\r\033[K{style}{plain(text)}{END if style else ''}", flush=True)
 
 
-def live(text):
+def live(text, colors=False):
     """Ligne provisoire, remplacée par la suivante. Le texte doit tenir sur une ligne."""
-    print(f"\r\033[K{text}", end="", flush=True)
+    print(f"\r\033[K{text if colors else plain(text)}", end="", flush=True)
 
 
 def shorten(text, size):
@@ -74,8 +96,6 @@ def shorten(text, size):
 
 
 def human_size(n):
-    if not n:
-        return "taille inconnue"
     if n >= 1e9:
         return f"{n / 1e9:.1f} Go".replace(".", ",")
     return f"{max(1, round(n / 1e6))} Mo"
@@ -88,19 +108,61 @@ def human_size(n):
 VIDEO_RE = re.compile(
     r"""(?:youtube(?:-nocookie)?\.com/(?:[^\s"'<>]*?[?&]v=|(?:shorts|live|embed|v|e)/)"""
     r"""|youtu\.be/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])""", re.I)
+YOUTUBE_RE = re.compile(r"https?://([\w-]+\.)*(youtube(-nocookie)?\.com|youtu\.be)([:/?#]|$)", re.I)
+# Deux liens collés l'un à l'autre sont séparés ; un lien passé en paramètre (?u=https://…) reste entier.
+URL_RE = re.compile(r"""https?://(?:[=/]https?://|(?!https?://)[^\s"'<>])+""", re.I)
+BARE_RE = re.compile(r"(?:^|\s)((?:[a-z0-9-]+\.)+[a-z]{2,}/[^\s\"'<>]+)", re.I)  # adresse tapée sans https://
+SITES = {"x.com": "X", "twitter.com": "X", "tiktok.com": "TikTok", "instagram.com": "Instagram"}
 
 
-def video_ids(text):
-    """Extrait les identifiants de vidéos, dans l'ordre et sans doublon."""
-    if text.startswith("ids:"):
-        found = [i for i in text[4:].split(",") if re.fullmatch(r"[A-Za-z0-9_-]{11}", i)]
-        return list(dict.fromkeys(found))
+def decode(text):
     for _ in range(3):
         decoded = urllib.parse.unquote(text)
         if decoded == text:
             break
         text = decoded
-    return list(dict.fromkeys(VIDEO_RE.findall(text)))
+    return text
+
+
+def video_links(text):
+    """Vidéos demandées, dans l'ordre et sans doublon.
+
+    Une vidéo YouTube est désignée par son identifiant (11 signes), les autres par leur adresse.
+    """
+    if text.startswith("ids:"):
+        found = [i for i in text[4:].split(",") if re.fullmatch(r"[A-Za-z0-9_-]{11}", i)]
+        return list(dict.fromkeys(found))
+    if text.startswith("liens:"):  # envoyés par l'écran, sans signe que le terminal pourrait interpréter
+        try:
+            text = base64.urlsafe_b64decode(text[6:] + "==").decode()
+        except ValueError:
+            return []
+    if not URL_RE.search(text):
+        text = BARE_RE.sub(r" https://\1", decode(text))
+    found = []
+    for url in URL_RE.findall(text) or [text]:
+        ids = VIDEO_RE.findall(decode(url))
+        if ids:
+            found += ids
+        elif not YOUTUBE_RE.match(url):
+            url = re.sub(r"[.,;:!?…»]+$", "", url)
+            if url.endswith(")") and "(" not in url:
+                url = url[:-1]
+            if re.match(r"https?://[^/?#\s]+\.[^/?#\s.]+", url, re.I):
+                found.append(url)
+    return list(dict.fromkeys(found))
+
+
+def is_youtube(link):
+    return "/" not in link
+
+
+def site_of(link):
+    if is_youtube(link):
+        return "YouTube"
+    host = (urllib.parse.urlsplit(link).hostname or "").removeprefix("www.")
+    return next((name for domain, name in SITES.items()
+                 if host == domain or host.endswith("." + domain)), host)
 
 
 # --------------------------------------------------------------------------
@@ -137,11 +199,14 @@ def fetch(url, timeout=30):
     raise Problem(explain(error)[0]) from error
 
 
-def check_network():
+def check_network(link):
     """Un réseau connecté mais muet se voit ici en 15 secondes, pas après 10 minutes d'essais."""
-    for last in (False, True):  # une microcoupure ne suffit pas à abandonner
+    youtube, apple = "https://www.youtube.com/generate_204", "https://www.apple.com/library/test/success.html"
+    # Un autre site n'est pas interrogé lui-même : certains ignorent les visiteurs inconnus.
+    # Un second essai, car une microcoupure ne suffit pas à abandonner ; chez Apple si YouTube peut être bloqué.
+    for url, last in ((youtube, False), (youtube if is_youtube(link) else apple, True)):
         try:
-            fetch("https://www.youtube.com/generate_204", timeout=6)
+            fetch(url, timeout=6)
             return
         except Problem as problem:
             if isinstance(problem.__cause__, urllib.error.HTTPError):  # une réponse, même mauvaise, suffit
@@ -290,59 +355,84 @@ def load_ytdlp(repair=True):
 # Téléchargement
 # --------------------------------------------------------------------------
 
+NETWORK = (r"timed out|unable to connect|resolve|nodename|name or service|getaddrinfo|unreachable"
+           r"|network is|connection|offline|incompleteread|bytes read|\bssl|certificate")
+
 # (motif dans l'erreur de yt-dlp, explication, vaut-il la peine de réessayer ?)
 EXPLANATIONS = (
-    (r"requested format|no video formats|unable to extract|http error 403",
-     "YouTube a changé quelque chose. Réessaie demain : le moteur se met à jour seul.", True),
+    (r"\bdrm\b", "Vidéo protégée contre la copie.", False),
+    (r"requested format|no video formats|unable to extract|unable to solve|unexpected response|http error 403",
+     "{site} a changé quelque chose. Réessaie demain : le moteur se met à jour seul.", True),
     (r"try again later|\b429\b|too many requests",
-     "YouTube limite ta connexion pour l'instant. Réessaie dans une heure.", True),
+     "{site} limite ta connexion pour l'instant. Réessaie dans une heure.", True),
     (r"private video", "Vidéo privée : son auteur ne la partage pas.", False),
     (r"members-only|join this channel|available to this channel's members",
      "Vidéo réservée aux membres payants de la chaîne.", False),
     (r"requires payment|purchase|\brent\b", "Vidéo payante.", False),
     (r"confirm your age|age-restricted|inappropriate for some users",
-     "Vidéo soumise à une limite d'âge : YouTube exige une connexion.", False),
+     "Vidéo soumise à une limite d'âge : {site} exige une connexion.", False),
     (r"in your country|geo.?restrict|not made this video available",
      "Vidéo bloquée dans ton pays.", False),
     (r"removed|terminated|no longer available|does not exist", "Vidéo supprimée.", False),
-    (r"video unavailable|is not available", "Vidéo introuvable ou bloquée par YouTube.", True),
+    (r"video unavailable|is not available", "Vidéo introuvable ou bloquée par {site}.", True),
     (r"live event will begin|premieres? in|is upcoming", "Vidéo pas encore diffusée.", False),
     (r"no space left|errno 28", "Plus assez de place sur l'iPhone.", False),
     (r"ffmpeg", "L'assemblage image et son a échoué.", False),
-    (r"not a bot", "YouTube se méfie de ta connexion. Passe du Wi-Fi à la 4G/5G "
+    (r"not a bot", "{site} se méfie de ta connexion. Passe du Wi-Fi à la 4G/5G "
      "(ou l'inverse), puis réessaie.", True),
-    (r"timed out|unable to connect|resolve|nodename|name or service|getaddrinfo|unreachable"
-     r"|network is|connection|offline|incompleteread|bytes read|\bssl|certificate",
+    (NETWORK,
      "Pas de connexion internet, ou connexion instable. Vérifie le réseau et recommence : "
      "un téléchargement interrompu reprend où il s'était arrêté.", True),
 )
+# Hors de YouTube, ces explications passent avant les autres.
+ELSEWHERE = (
+    (r"unsupported url|no video|not a video|requested format", "Aucune vidéo à télécharger sur cette page.", False),
+    (r"log.?in|logged.in|sign.in|authenti|cookies|not authorized|protected tweet",
+     "{site} demande un compte pour voir cette vidéo. Pellicule n'en utilise pas.", True),
+    (r"\b429\b|too many requests|ip address is blocked", "{site} limite ta connexion. Passe du Wi-Fi à la 4G/5G "
+     "(ou l'inverse), ou réessaie dans une heure.", True),
+    (r"http error 40[13]|cloudflare|impersonat", "{site} refuse les téléchargements automatiques.", True),
+    (r"http error 4(04|10)|video not available", "Vidéo introuvable : elle est supprimée, ou le lien est incomplet.", False),
+    (NETWORK, "{site} ne répond pas. Vérifie le lien et ta connexion, puis recommence.", True),
+)
 
 
-def explain(error):
+def explain(error, site="YouTube"):
     text = re.sub(r"\033\[[0-9;]*m", "", str(error))
-    text = re.sub(r"^ERROR:\s*|\[[\w:+-]+\] [\w-]{11}: ", "", text)  # l'identifiant n'est pas un indice
-    for pattern, message, retry in EXPLANATIONS:
+    # Ni l'identifiant ni l'adresse de la vidéo ne sont des indices.
+    text = re.sub(r"^ERROR:\s*|\[[\w:.+-]+\] \S+: |https?://\S+", "", text)
+    for pattern, message, retry in (ELSEWHERE if site != "YouTube" else ()) + EXPLANATIONS:
         if re.search(pattern, text, re.I | re.M):
-            return message, retry
+            return message.replace("{site}", site), retry
     return "Erreur inattendue : " + shorten(text, 200), True
 
 
 class Quiet:
     """yt-dlp parle beaucoup, en anglais : on n'affiche que nos messages."""
 
+    def __init__(self, site="YouTube"):
+        self.site, self.last = site, ""
+
     def debug(self, message):
         if "Retrying" in message:
-            live("YouTube tarde à répondre, nouvel essai…")
+            live(shorten(f"{self.site} tarde à répondre, nouvel essai…", width() - 1))
         if os.environ.get("PELLICULE_DEBUG"):
             print(message, file=sys.stderr)
 
-    info = warning = error = debug
+    def error(self, message):
+        self.last = message
+        self.debug(message)
+
+    info = warning = debug
 
 
 class Progress:
     """Une seule barre pour l'image et le son."""
 
-    def __init__(self, total):
+    def __init__(self, total=0):
+        self.start(total)
+
+    def start(self, total):
         self.total, self.finished, self.shown = total, 0, 0.0
 
     def __call__(self, event):
@@ -364,20 +454,38 @@ class Progress:
             tail += f"  {speed / 1e6:.1f} Mo/s".replace(".", ",")
         room = max(6, width() - len(tail) - 2)
         full = round(room * ratio)
-        live(f"{YELLOW}{'━' * full}{END}{DIM}{'─' * (room - full)}{END}{tail}")
+        live(f"{YELLOW}{'━' * full}{END}{DIM}{'─' * (room - full)}{END}{tail}", colors=True)
 
 
-def options(folder, quality, clients):
+class Job:
+    """Un lien à télécharger, et ce qui en est déjà fait : un nouvel essai ne recommence pas tout."""
+
+    def __init__(self, link, quality, audio=False):
+        self.link, self.quality, self.audio, self.site = link, quality, audio, site_of(link)
+        name = link if is_youtube(link) else hashlib.sha256(link.encode()).hexdigest()[:16]
+        self.folder = TMP / f"{name}-{'mp3' if audio else quality}"
+        self.shown, self.done = set(), set()
+        self.found, self.saved, self.refused, self.ignored = 1, 0, 0, 0
+        # Vidéos déjà rangées par un passage précédent, interrompu ou réussi à moitié : pas de doublon dans Photos.
+        self.record = self.folder / "rangees.txt"
+        self.before = set(self.record.read_text().split()) if self.record.is_file() else set()
+
+    def stored(self, key):
+        with open(self.record, "a") as record:
+            record.write(key + "\n")
+
+
+def options(job, clients, quiet):
     env_ca = os.environ.get("SSL_CERT_FILE")
     return {
-        "format": FORMAT,
-        "format_sort": [f"res:{quality}"],
-        "outtmpl": str(folder / "%(id)s.%(ext)s"),
+        "format": SOUND if job.audio else FORMAT if is_youtube(job.link) else ANYWHERE,
+        "format_sort": [f"res:{480 if job.audio else job.quality}"],
+        "playlist_items": f"1:{MOST}",
         "merge_output_format": "mp4",
         "postprocessor_args": {"merger": ["-movflags", "+faststart"]},
         "extractor_args": {"youtube": {"player_client": list(clients)}},
         "compat_opts": {"no-certifi"} if env_ca and os.path.isfile(env_ca) else set(),
-        "logger": Quiet(), "quiet": True, "no_warnings": True, "noprogress": True,
+        "logger": quiet, "quiet": True, "no_warnings": True, "noprogress": True,
         "color": "never", "noplaylist": True, "updatetime": False, "cachedir": False,
         "retries": 10, "fragment_retries": 10, "socket_timeout": 15,
     }
@@ -403,59 +511,286 @@ def is_mp4(path):
     return {b"ftyp", b"moov", b"mdat"} <= seen
 
 
-def fetch_video(yt_dlp, video_id, quality, clients, shown):
-    """Télécharge et assemble une vidéo. Renvoie (fichier, titre)."""
-    folder = TMP / f"{video_id}-{quality}"
-    folder.mkdir(parents=True, exist_ok=True)
-    os.utime(folder)
-    with yt_dlp.YoutubeDL(options(folder, quality, clients)) as ydl:
-        live("Recherche de la vidéo…")
-        info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
-        title = info.get("title") or video_id
-        if info.get("live_status") in ("is_live", "is_upcoming"):
-            raise Problem("C'est un direct : attends qu'il soit terminé.")
-        parts = info.get("requested_formats") or [info]
-        total = sum(p.get("filesize") or p.get("filesize_approx") or 0 for p in parts)
-        side = min((d for d in (info.get("width"), info.get("height")) if d), default=None)
-        if video_id not in shown:
-            say(shorten(title, width() - 1), BOLD)
-            say(f"{f'{side}p · ' if side else ''}{human_size(total)}", DIM)
-            shown.add(video_id)
-        free = shutil.disk_usage(folder).free
-        if total and free < total * 2 + 100e6:
-            raise Problem(f"Pas assez de place : il faut {human_size(total * 2 + 100e6)}, "
-                          f"il reste {human_size(free)}.")
-        progress = Progress(total)
+def search(ydl, url):
+    """Vidéos trouvées à cette adresse : une seule, ou toutes celles d'une publication ou d'une page."""
+    ydl.params["ignoreerrors"] = True  # une vidéo illisible ne gâche pas les autres
+    try:
+        pending = [ydl.extract_info(url, download=False)]
+    finally:
+        ydl.params["ignoreerrors"] = False
+    found = {}
+    while pending:
+        item = pending.pop(0)
+        if item and "entries" in item:
+            pending[:0] = item["entries"] or ()
+        elif item:  # la même vidéo apparaît parfois deux fois dans une page
+            found.setdefault(tuple(part.get("url") for part in item.get("requested_formats") or [item]), item)
+    return list(found.values())
+
+
+def dig(ydl, url, deep=True):
+    """Dernier recours pour une page inconnue : un fichier vidéo cité dans son code, ou un lecteur intégré."""
+    with ydl.urlopen(url) as reply:
+        page = reply.read(5_000_000).decode("utf-8", "replace")
+        url = getattr(reply, "url", url)
+    page = html.unescape(page.replace("\\/", "/").replace("\\u0026", "&"))
+    files = re.findall(r"""["'(]([^\s"'<>()\\]+?\.(?:m3u8|mp4|m4v|mov)(?:\?[^\s"'<>()\\]*)?)["')]""", page)
+    files.sort(key=lambda file: (".m3u8" not in file, "/" not in file))  # le flux complet plutôt qu'un extrait
+    players = [src for src in re.findall(r"""<iframe[^>]+?src=["']([^"']+)""", page, re.I)
+               if not re.search(r"googletagmanager|doubleclick|googlesyndication|recaptcha", src)]
+    title = re.search(r"<title[^>]*>([^<]+)", page, re.I)
+    for address in dict.fromkeys([*files[:3], *players[:5]]):
+        full = urllib.parse.urljoin(url, address)
+        found = search(ydl, full)
+        if not found and address in players and deep:
+            try:
+                found = dig(ydl, full, deep=False)
+            except Exception:  # un lecteur en panne ne cache pas les suivants
+                continue
+        for info in found:
+            if title:  # celui de la page, plus parlant que celui du lecteur
+                info["title"] = title[1].strip()
+        if found:
+            return found
+    return []
+
+
+def find_videos(ydl, job, quiet):
+    if is_youtube(job.link):
+        return [ydl.extract_info(f"https://www.youtube.com/watch?v={job.link}", download=False)]
+    found = search(ydl, job.link)
+    error = quiet.last
+    if not found and "Unsupported URL" in error:
+        found = dig(ydl, job.link)
+    if not found:
+        raise RuntimeError(error or "no video")
+    if len(found) == 1:  # yt-dlp numérote les vidéos d'une page, même quand il n'y en a qu'une
+        found[0]["title"] = re.sub(r" \(1\)$", "", found[0].get("title") or "")
+    return found
+
+
+def fetch_videos(yt_dlp, job, clients):
+    """Télécharge les vidéos du lien, une par une. Donne pour chacune (clé, fichier, informations)."""
+    job.folder.mkdir(parents=True, exist_ok=True)
+    os.utime(job.folder)
+    quiet, progress, failures = Quiet(job.site), Progress(), []
+    with yt_dlp.YoutubeDL(options(job, clients, quiet)) as ydl:
         ydl.add_progress_hook(progress)
-        ydl.add_postprocessor_hook(
-            lambda e: e["status"] == "started" and live("Assemblage image et son…"))
-        ydl.process_info(info)
-    result = folder / f"{video_id}.mp4"
-    if not result.is_file() or not is_mp4(result):
-        shutil.rmtree(folder, ignore_errors=True)
-        raise Problem("Le fichier obtenu est incomplet. Réessaie.")
-    return result, title
+        ydl.add_postprocessor_hook(lambda e: e["status"] == "started" and live(
+            "Assemblage image et son…" if e["postprocessor"] == "Merger" else "Préparation…"))
+        live("Recherche de la vidéo…")
+        found = find_videos(ydl, job, quiet)
+        job.found = len(found)
+        if len(found) > 1 and not job.shown:
+            say(f"{len(found)} éléments dans ce lien" + (f" (maximum {MOST})" if len(found) >= MOST else ""), DIM)
+        for info in found:
+            # Nom sans espace ni signe spécial : il passe par le terminal d'a-Shell.
+            key = job.link if is_youtube(job.link) else hashlib.sha256(
+                f"{info.get('extractor')} {info.get('id')}".encode()).hexdigest()[:16]
+            if key in job.done:
+                continue
+            if key in job.before:
+                say(f"Déjà rangée : {shorten(info.get('title') or job.site, width() - 15)}", DIM)
+                job.done.add(key)
+                job.ignored += 1
+                continue
+            try:
+                progress.start(announce(job, key, info))
+                ydl.params["outtmpl"]["default"] = str(job.folder / f"{key}.%(ext)s")
+                ydl.process_info(info)
+            except Exception as exc:  # les autres vidéos du lien ont quand même leur chance
+                failures.append(exc)
+                continue
+            result = next((f for f in sorted(job.folder.glob(f"{key}.*"))
+                           if f.stem == key and f.suffix not in (".part", ".ytdl")), None)
+            if not result or (is_youtube(job.link) and not job.audio and not is_mp4(result)):
+                for file in job.folder.glob(f"{key}.*"):
+                    file.unlink()
+                failures.append(Problem("Le fichier obtenu est incomplet. Réessaie."))
+                continue
+            yield key, result, info
+    if failures:  # s'il y en a une qui mérite un nouvel essai, c'est elle qui compte
+        raise next((f for f in failures if not isinstance(f, Problem)), failures[0])
 
 
-def fetch_with_rescue(video_id, quality):
-    """En cas d'échec : met yt-dlp à jour, puis essaie d'autres accès à YouTube."""
-    message, shown = "", set()
-    for attempt, clients in enumerate((CLIENTS, CLIENTS, ("default",), ("visionos", "ios"))):
+def announce(job, key, info):
+    """Affiche la vidéo et vérifie qu'elle peut être téléchargée. Renvoie sa taille, si elle est connue."""
+    title = info["title"] = info.get("title") or job.site
+    if info.get("live_status") in ("is_live", "is_upcoming"):
+        raise Problem("C'est un direct : attends qu'il soit terminé.")
+    parts = info.get("requested_formats") or [info]
+    total = sum(p.get("filesize") or p.get("filesize_approx") or 0 for p in parts)
+    side = min((d for d in (info.get("width"), info.get("height")) if d), default=None)
+    if key not in job.shown:
+        say(shorten(" ".join(title.split()), width() - 1), BOLD)
+        kind = "MP3" if job.audio else f"{side}p" if side else ""
+        say(" · ".join(filter(None, (kind, total and human_size(total)))) or job.site, DIM)
+        job.shown.add(key)
+    need = total * 2 + 100e6 + (info.get("duration") or 0) * job.audio * PCM_SECOND
+    free = shutil.disk_usage(job.folder).free
+    if free < need:
+        raise Problem(f"Pas assez de place : il faut {human_size(need)}, il reste {human_size(free)}.")
+    return total
+
+
+def run(job):
+    """Télécharge et range tout ce que contient un lien.
+
+    En cas d'échec : met yt-dlp à jour, puis essaie d'autres accès à YouTube.
+    """
+    sound_only, message, tries = None, "", (CLIENTS, CLIENTS, ("default",), ("visionos", "ios"))
+    if not is_youtube(job.link):
+        tries = tries[:2]
+    for attempt, clients in enumerate(tries):
         if attempt:
-            live(f"Nouvel essai ({attempt}/3)…")
+            live(f"Nouvel essai ({attempt}/{len(tries) - 1})…")
             time.sleep(float(os.environ.get("PELLICULE_PAUSE", 2)))
             if attempt == 1:
                 refresh(force=True)
-        check_network()
+        check_network(job.link)
         try:
-            return fetch_video(load_ytdlp(), video_id, quality, clients, shown)
+            for key, path, info in fetch_videos(load_ytdlp(), job, clients):
+                try:
+                    kept = store_sound(path, info) if job.audio else store(
+                        path if is_youtube(job.link) else fit_for_photos(path), info["title"])
+                    job.saved, job.refused = job.saved + kept, job.refused + (not kept)
+                    if kept:
+                        job.stored(key)
+                except NoPicture as exc:  # un lecteur audio à côté de la vidéo n'est pas un échec
+                    sound_only = exc
+                    job.ignored += 1
+                    say("Son seul, ignoré.", DIM)
+                except Exception as exc:
+                    job.refused += 1
+                    say(f"✗ {exc if isinstance(exc, Problem) else explain(exc, job.site)[0]}", RED)
+                job.done.add(key)
+            if sound_only and not job.saved + job.refused + len(job.before):
+                raise sound_only
+            return
         except (KeyboardInterrupt, Problem):
             raise
         except Exception as exc:
-            message, retry = explain(exc)
+            message, retry = explain(exc, job.site)
             if not retry:
                 break
     raise Problem(message)
+
+
+# --------------------------------------------------------------------------
+# Conversion
+# --------------------------------------------------------------------------
+
+def ffmpeg(*args):
+    """Lance ffmpeg et renvoie ce qu'il a écrit."""
+    done = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-y", *map(str, args)],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if os.environ.get("PELLICULE_DEBUG"):
+        print(done.stdout.decode("utf-8", "replace"), file=sys.stderr)
+    return done.stdout.decode("utf-8", "replace")
+
+
+def describe(path):
+    """Image et son d'un fichier, tels que ffmpeg les décrit : ("h264 (High) (avc1…", "aac (LC)…")."""
+    report = [line for line in ffmpeg("-i", path).splitlines() if "attached pic" not in line]
+    return [next((line.split(kind, 1)[1].strip() for line in report if "Stream #" in line and kind in line), "")
+            for kind in ("Video:", "Audio:")]
+
+
+def fit_for_photos(path):
+    """Rend le fichier lisible par Photos : MP4, image H.264 ou HEVC, son AAC. Ne convertit que le nécessaire."""
+    video, audio = describe(path)
+    if not video and audio:
+        raise NoPicture("Ce lien ne contient que du son. Choisis Son MP3 pour le garder.")
+    if not video:
+        path.unlink()  # sinon, un nouvel essai le reprendrait tel quel
+        raise Problem("Le fichier donné par le site est illisible.")
+    h264 = video.startswith("h264") and re.search(r"yuvj?420p\b", video)
+    hevc = video.startswith("hevc") and "yuv420p" in video
+    if path.suffix == ".mp4" and (h264 or (hevc and "hvc1" in video)) and (
+            not audio or audio.startswith("aac")) and is_mp4(path):
+        return path
+    side = min(map(int, (re.search(r"\b(\d{2,5})x(\d{2,5})\b", video) or (0, 720, 720)).groups()), default=720)
+    if h264 or hevc:
+        live("Préparation pour Photos…")
+        image = ["-c:v", "copy", *(["-tag:v", "hvc1"] if hevc else [])]
+    else:
+        say("Format refusé par Photos : conversion, à peu près le temps de la vidéo.", DIM)
+        live("Conversion pour Photos…")
+        apple = on_ios() or sys.platform == "darwin"
+        image = ["-c:v", *(["h264_videotoolbox", "-allow_sw", "1"] if apple else ["libx264"]), "-pix_fmt", "yuv420p",
+                 "-b:v", "8M" if side >= 1080 else "5M" if side >= 720 else "2500k"]
+    result = path.with_name(path.stem + "-photos.mp4")
+    sound = ["-c:a", "copy"] if audio.startswith("aac") else ["-c:a", "aac", "-b:a", "160k"]
+    ffmpeg("-i", path, "-map", "0:v:0", *image, *(["-map", "0:a:0", *sound] if audio else []),
+           "-movflags", "+faststart", result)
+    if not result.is_file() or not is_mp4(result):
+        raise Problem("La conversion pour Photos a échoué.")
+    path.unlink()
+    return result
+
+
+PCM_SECOND = 44100 * 2 * 2  # octets par seconde de son brut : stéréo, 16 bits
+SLICE = 30  # secondes de son par passage dans l'encodeur
+MP3_SHA256 = "6979ae5a9f2e37ac804aea1432e40863f46d1df16b3de17f145a2b4f9effb195"
+
+
+def mp3_encoder():
+    """Encodeur MP3 (LAME), téléchargé une seule fois : le ffmpeg d'a-Shell n'en contient pas."""
+    path = LIB / f"mp3-{MP3_SHA256[:12]}.js"
+    if not path.is_file():
+        source = load_state().get("source")
+        if not source:
+            raise Problem("Encodeur MP3 absent. Réinstalle le moteur depuis Pellicule.")
+        data = fetch(urllib.parse.urljoin(source, "mp3.js"), timeout=60)
+        if hashlib.sha256(data).hexdigest() != MP3_SHA256:  # il va avec une autre version de ce fichier
+            try:
+                refresh(force=True)
+            except Problem:
+                pass
+            raise Problem("L'encodeur MP3 a changé." if load_state().get("relancer")
+                          else "L'encodeur MP3 reçu n'est pas le bon. Réessaie dans dix minutes.")
+        LIB.mkdir(parents=True, exist_ok=True)
+        path.with_suffix(".tmp").write_bytes(data)
+        path.with_suffix(".tmp").replace(path)
+    return path.read_text()
+
+
+def id3(title, artist):
+    """Étiquette ID3v2.3 : titre et auteur."""
+    frames = b""
+    for name, value in ((b"TIT2", title), (b"TPE1", artist)):
+        if value:
+            data = b"\x01" + value.encode("utf-16")
+            frames += name + len(data).to_bytes(4, "big") + b"\0\0" + data
+    size = bytes(len(frames) >> shift & 127 for shift in (21, 14, 7, 0))
+    return b"ID3\x03\0\0" + size + frames
+
+
+def make_mp3(path, title, artist):
+    """Convertit en MP3 (192 kb/s) avec le JavaScript d'a-Shell, tranche par tranche."""
+    encoder, folder = mp3_encoder(), path.parent
+    raw, piece, coded, script = (folder / name for name in ("son.pcm", "tranche.pcm", "tranche.mp3", "tranche.js"))
+    live("Préparation du son…")
+    ffmpeg("-i", path, "-map", "0:a:0", "-f", "s16le", "-ar", 44100, "-ac", 2, raw)
+    size = raw.stat().st_size if raw.is_file() else 0
+    if not size:
+        raise Problem("Cette vidéo n'a pas de son.")
+    result, length = path.with_name(path.stem + "-complet.mp3"), SLICE * PCM_SECOND
+    count = -(-size // length)
+    with open(raw, "rb") as source, open(result, "wb") as target:
+        target.write(id3(title, artist))
+        for part in range(count):
+            Progress.draw(part / count)
+            piece.write_bytes(source.read(length))
+            coded.unlink(missing_ok=True)
+            job = {"part": part, "last": part == count - 1, "from": str(piece), "to": str(coded)}
+            script.write_text((encoder if part == 0 else "") + f"\npelliculeMp3({json.dumps(job)});\n")
+            done = subprocess.run(["jsc", str(script), "--silent"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if not coded.is_file() or not coded.stat().st_size:
+                raise RuntimeError("jsc : " + shorten(done.stdout.decode("utf-8", "replace").strip(), 150))
+            target.write(coded.read_bytes())
+    raw.unlink()
+    return result
 
 
 # --------------------------------------------------------------------------
@@ -610,7 +945,7 @@ def free_path(folder, name):
 
 
 def file_name(title):
-    clean = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title)
+    clean = re.sub(r'[\\/:*?"<>|]+', " ", plain(title))
     return re.sub(r"\s+", " ", clean).strip(" .")[:80] or "video"
 
 
@@ -631,13 +966,38 @@ def store(path, title):
             reason = str(exc)
         except Exception as exc:
             reason = explain(exc)[0]
-    KEPT.mkdir(parents=True, exist_ok=True)
-    target = free_path(KEPT, name)
-    shutil.move(str(path), str(target))
     say(reason, RED)
-    say(f"La vidéo est gardée dans l'app Fichiers : Sur mon iPhone › {APP} › "
-        f"{KEPT.parent.name} › {KEPT.name} › {target.name}")
+    say("La vidéo est gardée dans l'app Fichiers : " + keep(path, KEPT, name))
     return False
+
+
+def keep(path, folder, name):
+    """Range un fichier dans l'app Fichiers et dit où."""
+    folder.mkdir(parents=True, exist_ok=True)
+    target = free_path(folder, name)
+    shutil.move(str(path), str(target))
+    return f"Sur mon iPhone › {APP} › {folder.parent.name} › {folder.name} › {target.name}"
+
+
+def store_sound(path, info):
+    """Range le son en MP3 dans Fichiers : Photos n'accepte pas les fichiers audio."""
+    title = " ".join(info["title"].split())
+    artist = (info.get("uploader") or "").removesuffix(" - Topic")
+    if path.suffix != ".mp3":
+        try:
+            path = make_mp3(path, title, artist)
+        except (KeyboardInterrupt, Problem):
+            raise
+        except Exception as exc:
+            say("La conversion en MP3 a échoué. Je garde le son en M4A, lisible sur iPhone.", YELLOW)
+            say(f"Détail technique : {shorten(str(exc), 150)}", DIM)
+            if path.suffix != ".m4a":
+                ffmpeg("-i", path, "-vn", "-c:a", "aac", "-b:a", "192k", path.with_suffix(".m4a"))
+                path = path.with_suffix(".m4a")
+    place = keep(path, MUSIC, file_name(title) + path.suffix)
+    say("✓ Rangé dans l'app Fichiers", GREEN)
+    say(place, DIM)
+    return True
 
 
 # --------------------------------------------------------------------------
@@ -693,55 +1053,64 @@ def cmd_install(source=""):
     return 0
 
 
-def cmd_update():
+def cmd_update(level=""):
+    if level.isdigit() and int(level) <= LEVEL:  # l'écran vérifie que ce moteur connaît ses demandes
+        return 0
     changed = refresh(force=True)
     version = load_ytdlp().version.__version__
     say(f"✓ {'Moteur mis à jour' if changed else 'Moteur déjà à jour'} ({version})", GREEN)
     return 0
 
 
-def cmd_get(text, quality):
-    ids = video_ids(text)
-    if not ids:
-        raise Problem("Aucune vidéo YouTube dans ce lien." + (
-            " Pour une playlist, ouvre une vidéo et copie son lien." if "list=" in text else ""))
+def cmd_get(text, quality, audio=False):
+    links = video_links(text)
+    if not links:
+        raise Problem("C'est une playlist. Ouvre une de ses vidéos et copie son lien." if "list=" in text
+                      else "Aucun lien de vidéo dans ce texte.")
     clean_leftovers()
     save_state({**load_state(), "relancer": False})
     refresh()
     saved = failed = 0
-    for number, video_id in enumerate(ids, 1):
-        if len(ids) > 1:
-            say(f"Vidéo {number} sur {len(ids)}", YELLOW)
+    for number, link in enumerate(links, 1):
+        if len(links) > 1:
+            say(f"Lien {number} sur {len(links)}", YELLOW)
+        job = Job(link, quality, audio)
         try:
-            path, title = fetch_with_rescue(video_id, quality)
-            if store(path, title):
-                saved += 1
-            else:
-                failed += 1
-            shutil.rmtree(path.parent, ignore_errors=True)
+            run(job)
+            if not job.refused:  # sinon, relancer le lien reprend le fichier déjà téléchargé
+                shutil.rmtree(job.folder, ignore_errors=True)
         except Exception as exc:
-            failed += 1
-            say(f"✗ {exc if isinstance(exc, Problem) else explain(exc)[0]}", RED)
+            failed += max(1, job.found - job.saved - job.refused - job.ignored)
+            say(f"✗ {exc if isinstance(exc, Problem) else explain(exc, job.site)[0]}", RED)
+        saved, failed = saved + job.saved, failed + job.refused
         say()
     if failed:
         say(f"{saved} enregistrée(s), {failed} à revoir.", BOLD)
         if load_state().get("relancer"):
             say("Pellicule vient de se mettre à jour : relance les vidéos à revoir.", YELLOW)
         return 1
-    say("Terminé." if saved == 1 else f"Terminé : {saved} vidéos.", BOLD)
-    shell("openurl photos-redirect://")
+    say("Terminé." if saved <= 1 else f"Terminé : {saved} {'MP3' if audio else 'vidéos'}.", BOLD)
+    shell(f"openurl shareddocuments://{urllib.parse.quote(str(MUSIC.resolve()))}" if audio
+          else "openurl photos-redirect://")
     return 0
 
 
 def main(argv):
-    quality = 1080
+    quality, form = 1080, "mp4"
     args = list(argv)
-    if "-q" in args:
-        position = args.index("-q")
+    for flag in ("-q", "-f"):
+        if flag not in args:
+            continue
+        position = args.index(flag)
         value = "".join(args[position + 1:position + 2])
-        if not value.isdigit() or int(value) not in QUALITIES:
-            raise Problem(f"Qualité inconnue. Choix : {', '.join(map(str, QUALITIES))}.")
-        quality = int(value)
+        if flag == "-f":
+            if value not in ("mp4", "mp3"):
+                raise Problem("Format inconnu. Choix : mp4, mp3.")
+            form = value
+        else:
+            if not value.isdigit() or int(value) not in QUALITIES:
+                raise Problem(f"Qualité inconnue. Choix : {', '.join(map(str, QUALITIES))}.")
+            quality = int(value)
         del args[position:position + 2]
     command = args.pop(0) if args else "ask"
     if command != "ask":
@@ -749,12 +1118,12 @@ def main(argv):
     if command == "install":
         return cmd_install(*args[:1])
     if command == "update":
-        return cmd_update()
-    if command == "get":
-        return cmd_get(" ".join(args), quality)
+        return cmd_update(*args[:1])
     if command == "ask":
-        return cmd_get(input("Colle un lien YouTube : "), quality)
-    return cmd_get(" ".join([command, *args]), quality)
+        args = [input("Colle un lien : ")]
+    elif command != "get":
+        args.insert(0, command)
+    return cmd_get(" ".join(args), quality, form == "mp3")
 
 
 if __name__ == "__main__":
