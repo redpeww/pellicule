@@ -79,7 +79,14 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   assert.equal(await step(), 'step-home');
   assert.ok(await page.locator('#back').isHidden());
   await shot(page, '1-accueil');
-  assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), 'étape 1 : tout tient sans défiler');
+  // Police fixe : celle du système change d'un ordinateur à l'autre
+  const spare = await page.evaluate(() => {
+    document.body.style.fontFamily = 'Arial';
+    const room = innerHeight - document.querySelector('#setup .step:not([hidden]) .link').getBoundingClientRect().bottom;
+    document.body.style.fontFamily = '';
+    return room;
+  });
+  assert.ok(spare >= 0, `étape 1 : le dernier bouton dépasse de ${-spare} px`);
   await page.getByRole('button', { name: "Continuer sans l’icône" }).click();
   assert.match(await page.getByRole('link', { name: "Ouvrir l’App Store" }).getAttribute('href'), /id1543537943$/);
   await shot(page, '2-ashell');

@@ -140,6 +140,11 @@ div.tile .glyph { width: 46px; height: 46px; }
 .step .note { text-align: left; }
 .actions { margin-top: auto; padding-top: 18px; display: grid; gap: 10px; }
 .actions .notice { margin: 0 0 4px; }
+@media (max-height: 680px) {
+  .tile { width: 64px; height: 64px; margin-bottom: 12px; border-radius: 15px; }
+  div.tile .glyph { width: 36px; height: 36px; }
+  .step ol { margin-top: 16px; }
+}
 /* La place du second bouton est réservée : rien ne bouge sous le doigt. */
 [data-action=ready] { visibility: hidden; }
 .sent [data-action=ready] { visibility: visible; }
