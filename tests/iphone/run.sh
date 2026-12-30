@@ -10,6 +10,18 @@ cp -R tests/iphone/essai_photos "$work/essai_photos"
 cp docs/pellicule.py "$work/essai_photos/"
 ffmpeg -v error -f lavfi -i testsrc2=s=1080x1920:r=30:d=3 -f lavfi -i sine=440:d=3 \
   -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart "$work/essai_photos/essai.mp4"
+# Des formats que Photos refuse, rendus lisibles par le moteur : VP9 converti par Apple, HEVC réétiqueté.
+mkdir "$work/essai_photos/adaptees"
+source=(-v error -f lavfi -i testsrc2=s=720x1280:r=30:d=3 -f lavfi -i sine=440:d=3 -pix_fmt yuv420p)
+ffmpeg "${source[@]}" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -c:a libopus "$work/VP9.webm"
+ffmpeg "${source[@]}" -c:v libx265 -x265-params log-level=error -tag:v hev1 -c:a aac "$work/HEVC.mp4"
+ffmpeg "${source[@]}" -an -c:v libx264 -f mpegts "$work/Muette.ts"
+for file in "$work"/{VP9.webm,HEVC.mp4,Muette.ts}; do
+  name=$(basename "$file")
+  python3 -c 'import pathlib, sys; sys.path.insert(0, "docs"); import pellicule
+print(pellicule.fit_for_photos(pathlib.Path(sys.argv[1])))' "$file" | tail -1 | tr '\r' '\n' | tail -1
+  mv "$work/${name%.*}-photos.mp4" "$work/essai_photos/adaptees/${name%.*}.mp4"
+done
 
 python3 "$work/testbed" clone "$work/banc"
 cp -R "$work/essai_photos" "$work/banc/iOSTestbed/app/"
@@ -38,8 +50,9 @@ for launch in 1 2; do
   run | tee "$work/sortie.txt"
   grep -q PHOTOS_OK "$work/sortie.txt"
 done
-python3 tests/iphone/phototheque.py "$data" "$work/essai_photos/essai.mp4" \
-  "Été l'essai 1.mp4" "Deuxième.mp4" "Été l'essai 1.mp4" "Deuxième.mp4"
+each=("Été l'essai 1.mp4:$work/essai_photos/essai.mp4" "Deuxième.mp4:$work/essai_photos/essai.mp4")
+for name in VP9 HEVC Muette; do each+=("$name.mp4:$work/essai_photos/adaptees/$name.mp4"); done
+python3 tests/iphone/phototheque.py "$data" "${each[@]}" "${each[@]}"
 xcrun simctl openurl "$udid" photos-redirect:// && sleep 12
 xcrun simctl io "$udid" screenshot "$captures/photos.png"
 

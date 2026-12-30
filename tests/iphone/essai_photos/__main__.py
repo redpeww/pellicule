@@ -35,17 +35,19 @@ def main():
         photos.cls("PHPhotoLibrary"), "authorizationStatusForAccessLevel:", 2,
         returns=ctypes.c_long, types=[ctypes.c_long]))
     work = Path(tempfile.mkdtemp())
-    for title in ("Été / l'essai : 1", "Deuxième"):
+    adapted = [(file, file.stem) for file in sorted((HERE / "adaptees").glob("*.mp4"))]
+    assert len(adapted) == 3, adapted
+    for source, title in [(HERE / "essai.mp4", "Été / l'essai : 1"), (HERE / "essai.mp4", "Deuxième"), *adapted]:
         video = work / "abc.mp4"
-        shutil.copy(HERE / "essai.mp4", video)
+        shutil.copy(source, video)
         assert p.is_mp4(video)
         start = time.time()
         assert p.store(video, title), "Photos a refusé la vidéo"
         waits.append(time.time() - start)
-        print(f"Durée de l'enregistrement : {waits[-1]:.1f} s")
+        print(f"{title} : enregistrée en {waits[-1]:.1f} s")
         assert not video.exists(), "la vidéo doit être déplacée, pas copiée"
     # Le tout premier peut être long (de 11 à 197 s mesurées, cause inconnue), pas les suivants.
-    assert waits[1] < 10, waits
+    assert max(waits[1:]) < 10, waits
 
     broken = work / "casse.mp4"
     broken.write_bytes(b"pas une video" * 100)
