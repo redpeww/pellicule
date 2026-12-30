@@ -1,4 +1,5 @@
 """Tests hors ligne du moteur : python3 -m unittest discover tests"""
+import base64
 import hashlib
 import io
 import json
@@ -59,7 +60,7 @@ class Base(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         home = Path(folder.name) / "Pellicule"
         for name, value in dict(HOME=home, LIB=home / "moteur", TMP=home / "en-cours",
-                                KEPT=home / "videos", STATE=home / "etat.json").items():
+                                KEPT=home / "videos", MUSIC=home / "MP3", STATE=home / "etat.json").items():
             patcher = mock.patch.object(p, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -78,11 +79,22 @@ class Links(unittest.TestCase):
     def test_shared_cases(self):
         for text, expected in json.loads((ROOT / "tests/liens.json").read_text()):
             with self.subTest(text):
-                self.assertEqual(p.video_ids(text), expected)
+                self.assertEqual(p.video_links(text), expected)
 
     def test_ids_from_the_app(self):
-        self.assertEqual(p.video_ids("ids:-abcDEF_123,abcdefghijk,abcdefghijk,;rm -rf ~"),
+        self.assertEqual(p.video_links("ids:-abcDEF_123,abcdefghijk,abcdefghijk,;rm -rf ~"),
                          ["-abcDEF_123", VIDEO])
+        links = "https://youtu.be/abcdefghijk\nhttps://x.com/é/status/1?a=;b\nfile:///etc/passwd"
+        for padding in ("", "="):
+            sent = "liens:" + base64.urlsafe_b64encode(links.encode()).decode().rstrip("=") + padding
+            self.assertEqual(p.video_links(sent), [VIDEO, "https://x.com/é/status/1?a=;b"])
+        for damaged in ("liens:", "liens:a", "liens:/w", "liens:éé"):
+            self.assertEqual(p.video_links(damaged), [])
+
+    def test_site_names(self):
+        for link, name in ((VIDEO, "YouTube"), ("https://mobile.twitter.com/a/status/1", "X"), ("https://vm.tiktok.com/a", "TikTok"),
+                           ("https://www.instagram.com/p/a", "Instagram"), ("https://www.netflix.com/a", "netflix.com")):
+            self.assertEqual(p.site_of(link), name)
 
 
 class Updates(Base):
@@ -173,16 +185,17 @@ class Updates(Base):
         import socket
         with socket.create_server(("localhost", 0)) as mute:  # accepte, ne répond jamais
             real = p.fetch
-            self.patch("fetch", lambda url, timeout: real(f"http://localhost:{mute.getsockname()[1]}/", 0.3))
+            self.patch("fetch", lambda url, timeout, site: real(f"http://localhost:{mute.getsockname()[1]}/", 0.3))
             with mock.patch.dict(os.environ, {"no_proxy": "localhost"}), \
                     self.assertRaisesRegex(p.Problem, "Pas de connexion"):
-                p.check_network()
+                p.check_network(VIDEO)
         error = p.Problem("refusé")
         error.__cause__ = p.urllib.error.HTTPError("", 429, "", {}, None)
         self.patch("fetch", mock.Mock(side_effect=error))
-        p.check_network()  # YouTube répond : le réseau marche
+        p.check_network(VIDEO)  # YouTube répond : le réseau marche
         self.patch("fetch", mock.Mock(side_effect=[p.Problem("microcoupure"), b""]))
-        p.check_network()
+        p.check_network("https://exemple.fr/a/b?c")
+        self.assertEqual(p.fetch.call_args.args, ("https://exemple.fr/robots.txt",))
 
     def test_ignores_an_unsafe_source(self):
         fetch = self.patch("fetch", mock.Mock())
@@ -219,6 +232,14 @@ class Updates(Base):
             p.refresh()
         self.assertIsNone(p.installed("certifi"))
 
+    def test_the_screen_updates_only_an_older_engine(self):
+        self.patch("load_ytdlp", lambda: SimpleNamespace(version=SimpleNamespace(__version__="1.0")))
+        fetch = self.patch("fetch", PyPI())
+        self.assertEqual(p.main(["update", str(p.LEVEL)]), 0)
+        self.assertEqual((fetch.calls, self.out.getvalue()), (0, ""))
+        p.main(["update", str(p.LEVEL + 1)])
+        self.assertGreater(fetch.calls, 0)
+
     def test_python_too_old(self):
         self.patch("fetch", PyPI(python=">=3.99"))
         with self.assertRaisesRegex(p.Problem, "a-Shell est trop ancienne"):
@@ -239,17 +260,24 @@ class Download(Base):
         self.patch("check_network", mock.Mock())
 
     def fake_fetch(self, *outcomes):
-        def run(_engine, video_id, quality, clients, shown):
+        """Chaque appel donne une vidéo (titre), une erreur, ou plusieurs résultats (liste) pour un même lien."""
+        def run(_engine, job, _clients):
             outcome = outcomes[min(run.calls, len(outcomes) - 1)]
             run.calls += 1
-            if isinstance(outcome, Exception):
-                raise outcome
-            folder = p.TMP / video_id
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / "v.mp4").write_bytes(mp4(b"ftyp", b"moov", b"mdat"))
-            return folder / "v.mp4", outcome
+            several = outcome if isinstance(outcome, list) else [outcome]
+            job.found = len(several)
+            for number, item in enumerate(several):
+                key = f"{job.link[-3:]}{number}"
+                if key in job.done:
+                    continue
+                if isinstance(item, Exception):
+                    raise item
+                job.folder.mkdir(parents=True, exist_ok=True)
+                path = job.folder / f"{key}.mp4"
+                path.write_bytes(mp4(b"ftyp", b"moov", b"mdat"))
+                yield key, path, {"title": item, "uploader": "Auteur - Topic"}
         run.calls = 0
-        return self.patch("fetch_video", run)
+        return self.patch("fetch_videos", run)
 
     def on_iphone(self, save):
         self.patch("on_ios", lambda: True)
@@ -325,11 +353,55 @@ class Download(Base):
         self.assertIn("1 enregistrée(s), 1 à revoir", self.out.getvalue())
 
     def test_playlist_and_nonsense(self):
-        for text, expected in (("https://youtube.com/playlist?list=PL1", "playlist"), ("salut", "Aucune")):
+        for text, expected in (("https://youtube.com/playlist?list=PL1", "playlist"), ("salut", "Aucun lien")):
             with self.assertRaisesRegex(p.Problem, expected):
                 p.main(["get", text])
         with self.assertRaisesRegex(p.Problem, "Qualité inconnue"):
             p.main(["get", "-q", "9000", f"ids:{VIDEO}"])
+        with self.assertRaisesRegex(p.Problem, "Format inconnu"):
+            p.main(["get", "-f", "avi", f"ids:{VIDEO}"])
+
+    def test_several_videos_in_one_link(self):
+        """Un nouvel essai ne reprend que ce qui manque."""
+        self.patch("fit_for_photos", lambda path: path)
+        run = self.fake_fetch(["Un", Exception("HTTP Error 429"), "Trois"], ["Un", "Deux", "Trois"])
+        save = mock.Mock()
+        self.on_iphone(save)
+        self.assertEqual(p.main(["get", "https://www.instagram.com/p/abc"]), 0)
+        self.assertEqual([call.args[1] for call in save.call_args_list], ["Un.mp4", "Deux.mp4", "Trois.mp4"])
+        self.assertIn("Terminé : 3 vidéos", self.out.getvalue())
+        run = self.fake_fetch(["Un", Exception("HTTP Error 429")])
+        self.assertEqual(p.main(["get", "https://www.instagram.com/p/def"]), 1)
+        self.assertEqual(run.calls, 2)  # pas les quatre essais prévus pour YouTube
+        self.assertIn("Instagram limite ta connexion", self.out.getvalue())
+        self.assertIn("1 enregistrée(s), 1 à revoir", self.out.getvalue())
+
+    def test_a_failed_conversion_is_explained(self):
+        self.patch("fit_for_photos", mock.Mock(side_effect=OSError(28, "No space left on device")))
+        run = self.fake_fetch("Film")
+        self.on_iphone(mock.Mock())
+        self.assertEqual(p.main(["get", "https://exemple.fr/abc"]), 1)
+        self.assertEqual(run.calls, 1)
+        self.assertIn("Plus assez de place", self.out.getvalue())
+
+    def test_mp3_goes_to_files(self):
+        self.fake_fetch("Ma/chanson")
+        self.on_iphone(mock.Mock())
+        made = self.patch("make_mp3", mock.Mock(side_effect=lambda path, title, artist: path.rename(path.with_suffix(".mp3"))))
+        self.assertEqual(p.main(["get", "-f", "mp3", f"ids:{VIDEO}"]), 0)
+        self.assertEqual(made.call_args.args[1:], ("Ma/chanson", "Auteur"))
+        self.assertTrue((p.MUSIC / "Ma chanson.mp3").is_file())
+        self.assertRegex(self.shell.call_args.args[0], r"^openurl shareddocuments:///\S+/Pellicule/MP3$")
+        self.assertIn("› MP3 › Ma chanson.mp3", self.out.getvalue())
+
+    def test_sound_is_kept_even_without_mp3(self):
+        self.fake_fetch("Chanson")
+        self.on_iphone(mock.Mock())
+        self.patch("make_mp3", mock.Mock(side_effect=RuntimeError("jsc : absent")))
+        self.patch("ffmpeg", lambda *args: args[-1].write_bytes(b"son"))
+        self.assertEqual(p.main(["get", "-f", "mp3", f"ids:{VIDEO}"]), 0)
+        self.assertTrue((p.MUSIC / "Chanson.m4a").is_file())
+        self.assertIn("Je garde le son en M4A", self.out.getvalue())
 
     def test_old_leftovers_are_removed(self):
         for name, age in (("vieux", p.STALE_AFTER + 9), ("recent", 0)):
@@ -337,6 +409,66 @@ class Download(Base):
             os.utime(p.TMP / name, (time.time() - age,) * 2)
         p.clean_leftovers()
         self.assertEqual([x.name for x in p.TMP.iterdir()], ["recent"])
+
+
+class Conversion(Base):
+    def video(self, name="v.mp4"):
+        p.HOME.mkdir(parents=True, exist_ok=True)
+        path = p.HOME / name
+        path.write_bytes(mp4(b"ftyp", b"moov", b"mdat"))
+        return path
+
+    def test_converts_only_what_photos_refuses(self):
+        h264, aac = "h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709), 1280x720", "aac (LC) (mp4a / 0x6134706D), 44100 Hz"
+        for name, video, audio, expected in (
+                ("v.mp4", h264, aac, None),
+                ("v.mp4", h264, "", None),
+                ("v.mp4", "hevc (Main) (hvc1 / 0x31637668), yuv420p(tv), 1080x1920", aac, None),
+                ("v.mp4", "hevc (Main) (hev1 / 0x31766568), yuv420p(tv), 1080x1920", aac, "-c:v copy -tag:v hvc1 -c:a copy"),
+                ("v.ts", h264, aac, "-c:v copy -c:a copy"),
+                ("v.mp4", h264, "mp3 (mp4a / 0x6134706D)", "-c:v copy -c:a aac -b:a 160k"),
+                ("v.mp4", h264.replace("yuv420p", "yuv444p"), aac, "-b:v 5M -c:a copy"),
+                ("v.webm", "vp9 (Profile 0), yuv420p(tv), 1920x1080", "opus, 48000 Hz", "-b:v 8M -c:a aac -b:a 160k"),
+                ("v.webm", "vp8, yuv420p, 270x480", "vorbis", "-b:v 2500k -c:a aac -b:a 160k")):
+            commands = []
+            self.patch("describe", lambda path: [video, audio])
+            self.patch("ffmpeg", lambda *args: (commands.append(" ".join(map(str, args))), args[-1].write_bytes(mp4(b"ftyp", b"moov", b"mdat"))))
+            source = self.video(name)
+            result = p.fit_for_photos(source)
+            self.assertTrue(result.is_file())
+            if expected is None:
+                self.assertEqual((result, commands), (source, []), video)
+            else:
+                self.assertIn(expected, commands[0])
+                self.assertFalse(source.exists())  # la place n'est pas prise deux fois
+
+    def test_failed_conversion(self):
+        self.patch("ffmpeg", lambda *args: "")
+        for description, words in ((["vp9, 640x360", ""], "conversion"), (["", "aac"], "Aucune image")):
+            self.patch("describe", lambda path: description)
+            with self.assertRaisesRegex(p.Problem, words):
+                p.fit_for_photos(self.video())
+
+    def test_mp3_encoder_is_checked_then_kept(self):
+        real = (ROOT / "docs/mp3.js").read_bytes()
+        with self.assertRaisesRegex(p.Problem, "Réinstalle"):
+            p.mp3_encoder()
+        p.save_state({"source": "https://exemple.github.io/pellicule/pellicule.py"})
+        self.patch("fetch", mock.Mock(return_value=real[:-9]))
+        with self.assertRaisesRegex(p.Problem, "pas le bon"):
+            p.mp3_encoder()
+        fetch = self.patch("fetch", mock.Mock(return_value=real))
+        for _ in range(2):
+            self.assertEqual(p.mp3_encoder(), real.decode())
+        fetch.assert_called_once()
+        self.assertEqual(fetch.call_args.args, ("https://exemple.github.io/pellicule/mp3.js",))
+
+    def test_label(self):
+        tag = p.id3("Été", "")
+        size = tag[6] << 21 | tag[7] << 14 | tag[8] << 7 | tag[9]
+        self.assertEqual((tag[:3], len(tag)), (b"ID3", 10 + size))
+        self.assertIn("Été".encode("utf-16"), tag)
+        self.assertNotIn(b"TPE1", tag)
 
 
 class Details(Base):
@@ -382,6 +514,19 @@ class Details(Base):
                              ("ERROR: current version is broken", "inattendue"),
                              ("Video unavailable. This video has been removed", "supprimée")):
             self.assertIn(words, p.explain(error)[0], error)
+        for error, words in (("ERROR: Unsupported URL: https://exemple.fr/login/drm", "Aucune vidéo"),
+                             ("ERROR: [twitter] 1: No video could be found in this tweet", "Aucune vidéo"),
+                             ("ERROR: [twitter] 1: NSFW tweet requires authentication. Use --cookies", "demande un compte"),
+                             ("ERROR: [Instagram] a: Unable to download webpage: HTTP Error 429: Too Many Requests", "4G/5G"),
+                             ("ERROR: [Instagram] a: Requested content is not available, rate-limit reached or login required", "compte"),
+                             ("ERROR: [TikTok] 1: Unable to solve JS challenge", "a changé"),
+                             ("ERROR: [generic] x: Unable to download webpage: HTTP Error 404: Not Found", "introuvable"),
+                             ("ERROR: [generic] x: HTTP Error 403: Forbidden", "refuse"),
+                             ("ERROR: [generic] connection: This video is DRM protected", "protégée contre la copie"),
+                             ("<urlopen error [Errno 8] nodename nor servname provided>", "ne répond pas")):
+            message = p.explain(error, "Instagram")[0]
+            self.assertIn(words, message, error)
+            self.assertNotIn("YouTube", message)
 
 
 if __name__ == "__main__":

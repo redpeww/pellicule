@@ -1,0 +1,7 @@
+#!/bin/sh
+# Remplace la commande « jsc » d'a-Shell : confie le script au JavaScript lancé par le test
+# (moteur.js ou moteur.swift), qui garde sa mémoire d'un appel à l'autre comme dans a-Shell.
+request="$JSC_DIR/$$"
+printf '%s' "$1" > "$request.tmp" && mv "$request.tmp" "$request.req"
+while [ ! -f "$request.res" ]; do sleep 0.02; done
+cat "$request.res" && rm "$request.res"

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Pellicule</title>
-<meta name="description" content="Colle un lien YouTube, la vidéo arrive dans Photos.">
+<meta name="description" content="Colle un lien, la vidéo arrive dans Photos.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://i.ytimg.com; style-src 'self'; script-src 'self'; connect-src 'self' https://www.youtube.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
@@ -33,7 +33,7 @@
   <section class="step" id="step-home">
     <img class="tile" src="icons/icon-180.png" alt="" width="84" height="84">
     <h1 tabindex="-1">Bienvenue dans Pellicule</h1>
-    <p class="lead">Colle un lien YouTube, la vidéo arrive dans Photos. Commence par ajouter l’app à ton écran d’accueil.</p>
+    <p class="lead">Colle un lien YouTube, X, TikTok ou Instagram, la vidéo arrive dans Photos. Commence par ajouter l’app à ton écran d’accueil.</p>
     <ol class="card">
       <li><span>En bas de Safari, touche <strong>•••</strong></span>
         <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/></svg></li>
@@ -80,19 +80,28 @@
   </header>
 
   <div class="card field">
-    <textarea id="links" rows="1" aria-label="Lien YouTube" aria-describedby="hint" inputmode="url" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="Lien YouTube"></textarea>
+    <textarea id="links" rows="1" aria-label="Lien de la vidéo" aria-describedby="hint" inputmode="url" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="Lien de la vidéo"></textarea>
     <button type="button" class="pill" data-action="paste">Coller</button>
   </div>
   <p id="hint" class="note" role="status"></p>
 
   <ul id="videos" class="card videos" aria-label="Vidéos à télécharger" hidden></ul>
 
-  <div class="card quality" role="radiogroup" aria-labelledby="quality-label">
-    <span id="quality-label">Qualité</span>
-    <div class="segments">
-      <label><input type="radio" name="quality" value="480"><span>480p</span></label>
-      <label><input type="radio" name="quality" value="720"><span>720p</span></label>
-      <label><input type="radio" name="quality" value="1080"><span>1080p</span></label>
+  <div class="card options">
+    <div role="radiogroup" aria-labelledby="format-label">
+      <span id="format-label">Format</span>
+      <div class="segments">
+        <label><input type="radio" name="format" value="mp4"><span>Vidéo MP4</span></label>
+        <label><input type="radio" name="format" value="mp3"><span>Son MP3</span></label>
+      </div>
+    </div>
+    <div id="quality" role="radiogroup" aria-labelledby="quality-label">
+      <span id="quality-label">Qualité</span>
+      <div class="segments">
+        <label><input type="radio" name="quality" value="480"><span>480p</span></label>
+        <label><input type="radio" name="quality" value="720"><span>720p</span></label>
+        <label><input type="radio" name="quality" value="1080"><span>1080p</span></label>
+      </div>
     </div>
   </div>
 
@@ -119,9 +128,15 @@
     <p>Pour plusieurs vidéos, colle tous les liens puis envoie-les d’un coup. Attends « Terminé » avant d’en envoyer d’autres.</p>
   </div>
 
+  <h2>Où sont mes MP3 ?</h2>
+  <div class="card text">
+    <p>Dans l’app <strong>Fichiers</strong> : Sur mon iPhone, a-Shell mini, Pellicule, MP3. Photos n’accepte que les images et les vidéos.</p>
+    <p>Touche un MP3 pour l’écouter, ou garde le doigt dessus pour le partager. iOS ne permet pas de l’ajouter à l’app Musique.</p>
+  </div>
+
   <h2>Ça ne marche plus</h2>
   <div class="card text">
-    <p>YouTube change souvent. Le moteur se met à jour seul, régulièrement et après chaque échec. Si rien n’y fait, vérifie ta connexion puis réinstalle-le. En cas d’échec, l’ancien moteur reste en place.</p>
+    <p>Les sites changent souvent. Le moteur se met à jour seul, régulièrement et après chaque échec. Si rien n’y fait, vérifie ta connexion puis réinstalle-le. En cas d’échec, l’ancien moteur reste en place.</p>
     <p class="install-notice" role="status"></p>
     <button type="button" class="link" data-action="install">Réinstaller le moteur</button>
     <button type="button" class="link" data-action="restart">Refaire toute l’installation</button>
@@ -137,13 +152,15 @@
       <li>Place le curseur entre les deux guillemets et choisis la variable <strong>Entrée du raccourci</strong>.</li>
       <li>Dans les réglages du raccourci (ⓘ), active <strong>Afficher dans la feuille de partage</strong> et nomme-le « Pellicule ».</li>
     </ol>
-    <p>Dans YouTube : <strong>Partager</strong>, <strong>Plus</strong>, <strong>Pellicule</strong>.</p>
+    <p>Ensuite, dans YouTube, TikTok ou Safari : <strong>Partager</strong>, puis <strong>Pellicule</strong>. Pour un raccourci MP3, écris <code>get -f mp3</code> au lieu de <code>get</code>.</p>
   </div>
 
   <h2>Limites</h2>
   <div class="card text">
-    <p>1080p au maximum : au-delà, YouTube utilise un format que Photos refuse. Les vidéos privées, payantes ou avec limite d’âge ne passent pas.</p>
-    <p>Télécharge seulement ce que tu as le droit de garder : tes vidéos, celles sous licence libre, ou avec l’accord de l’auteur. Pour les autres, les conditions d’utilisation de YouTube ne l’autorisent pas.</p>
+    <p>Pellicule n’utilise aucun compte. Ce qui est privé, payant ou soumis à une limite d’âge ne passe pas. Instagram et X demandent parfois un compte même pour une vidéo publique.</p>
+    <p>Sur une page web, Pellicule prend les vidéos qu’elle y trouve, 10 au maximum. Les services protégés contre la copie, comme Netflix ou Disney+, ne marchent pas. Certains sites refusent aussi les téléchargements.</p>
+    <p>1080p au maximum. Si Photos refuse le format d’origine, la vidéo est convertie, ce qui prend à peu près sa durée.</p>
+    <p>Télécharge seulement ce que tu as le droit de garder : tes vidéos, celles sous licence libre, ou avec l’accord de l’auteur. Pour les autres, les conditions d’utilisation des sites ne l’autorisent pas.</p>
   </div>
 </dialog>
 

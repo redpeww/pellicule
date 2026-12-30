@@ -122,7 +122,7 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
 
   // 2. Mêmes liens que le moteur
   for (const [text, expected] of JSON.parse(fs.readFileSync(path.join(__dirname, 'liens.json')))) {
-    assert.deepEqual(await page.evaluate((t) => videoIds(t), text), expected, text);
+    assert.deepEqual(await page.evaluate((t) => videoLinks(t), text), expected, text);
   }
 
   // 3. Coller, choisir la qualité, télécharger
@@ -195,13 +195,49 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.getByText('C’est une playlist').waitFor();
   await shot(page, '8-erreur');
 
-  // 6. Aide
+  // 6. MP3 et autres sites : une ligne met à jour un ancien moteur, l'adresse passe en base64
+  await page.reload();
+  await page.locator('[value="mp3"]').check();
+  assert.ok(await page.locator('#quality').isHidden());
+  await page.locator('#links').fill('https://youtu.be/aqz-KE-bpKQ');
+  await page.getByText('Télécharger dans Fichiers').waitFor();
+  const post = 'https://x.com/nasa/status/123?s=46&t=a;b$(id)`é';
+  await page.locator('#links').fill(post);
+  await page.getByText('X · @nasa').waitFor();
+  await page.getByText('Télécharger 2 MP3').waitFor();
+  await page.waitForTimeout(300);
+  await shot(page, '11-mp3');
+  await page.locator('#go').click();
+  const sound = await opened(page);
+  const [update, command, ...rest] = ashellLines(sound);
+  assert.deepEqual([update, rest], ['python3 ~/Documents/pellicule.py update 2', []]);
+  assert.match(command, /^python3 ~\/Documents\/pellicule\.py get -f mp3 liens:[\w-]+$/);
+  assert.equal(Buffer.from(command.split(':')[1], 'base64url').toString(), `https://youtu.be/aqz-KE-bpKQ\n${post}`);
+  await leaveAndReturn(page);
+  await page.getByText('Le MP3 est dans Fichiers').waitFor();
+  await page.reload(); // le choix est gardé
+  assert.ok(await page.locator('[value="mp3"]').isChecked());
+  await page.locator('[value="mp4"]').check();
+  assert.ok(await page.locator('#quality').isVisible());
+  for (const url of ['https://www.tiktok.com/@nom/video/12', 'https://www.instagram.com/reel/Chunk8-jurw/?igsh=x', 'https://www.exemple.fr/actu/ma-video?x=1']) await page.locator('#links').fill(url);
+  assert.deepEqual(await page.locator('#videos .title').allTextContents(), ['TikTok · @nom', 'Instagram · Chunk8-jurw', 'exemple.fr/actu/ma-video']);
+  await page.waitForTimeout(300);
+  await shot(page, '12-sites');
+  await page.locator('#go').click();
+  assert.match(ashellLines(await opened(page))[1], / get -q 720 liens:[\w-]+$/);
+  await leaveAndReturn(page);
+  await page.locator('#links').fill('https://www.youtube.com/@chaine');
+  await page.getByText('Ce lien YouTube n’est pas celui d’une vidéo').waitFor();
+  await page.locator('#links').fill('bonjour à tous');
+  await page.getByText('Pas de lien dans ce texte').waitFor();
+
+  // 7. Aide
   await page.getByRole('button', { name: 'Aide' }).click();
   assert.equal(await page.locator('#shortcut-command').textContent(), 'python3 ~/Documents/pellicule.py get ""');
   await page.waitForTimeout(400); // la feuille monte
   await shot(page, '9-aide');
 
-  // 7. Hors ligne ou réseau muet : l'app s'ouvre quand même
+  // 8. Hors ligne ou réseau muet : l'app s'ouvre quand même
   page = await open('iPhone 15', { serviceWorkers: 'allow' }, ready);
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.waitForFunction(async () => (await (await caches.open('pellicule-1')).keys()).length >= 7);
@@ -232,13 +268,13 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   await page.locator('#app').waitFor({ timeout: 8000 });
   silent = false;
 
-  // 8. Installation sur petit écran : les boutons restent atteignables
+  // 9. Installation sur petit écran : les boutons restent atteignables
   page = await open('iPhone SE', {}, { home: true, ashell: true, sent: true });
   await page.locator('[data-action=ready]').scrollIntoViewIfNeeded();
   await shot(page, '10-petit-moteur');
   await page.locator('[data-action=ready]').click();
 
-  // 9. Mode sombre, petit écran, texte agrandi : rien ne déborde
+  // 10. Mode sombre, petit écran, texte agrandi : rien ne déborde
   for (const [device, options, name] of [['iPhone 15', { colorScheme: 'dark' }, 'sombre'], ['iPhone SE', {}, 'petit'], ['iPhone 15 Pro Max', {}, 'grand'], ['iPhone 15 landscape', {}, 'paysage']]) {
     page = await open(device, options, ready);
     await page.locator('#links').fill('https://youtu.be/aqz-KE-bpKQ');
@@ -259,5 +295,5 @@ const ashellLines = (url) => decodeURIComponent(url.replace(/^ashell:(\/\/)?/, '
   server.closeAllConnections();
   server.close();
   console.log('Interface : tout est bon.');
-  if (process.env.PRINT_LINKS) console.log(JSON.stringify({ install, get }));
+  if (process.env.PRINT_LINKS) console.log(JSON.stringify({ install, get, sound }));
 })().catch((error) => { console.error(error); process.exit(1); });
