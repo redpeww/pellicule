@@ -31,20 +31,23 @@ captures="${CAPTURES:-$work}"
 data="$HOME/Library/Developer/CoreSimulator/Devices/$udid/data"
 run() { python3 -u "$work/banc" run --simulator "$name" -- essai_photos "$@"; }
 
-# 1. La vraie demande d'autorisation d'iOS, photographiée.
+# 1. Le droit d'ajouter, sans le droit de lire : comme sur l'iPhone. Deux lancements de l'app.
+run --installe
+xcrun simctl privacy "$udid" grant photos-add org.python.iOSTestbed
+for launch in 1 2; do
+  run | tee "$work/sortie.txt"
+  grep -q PHOTOS_OK "$work/sortie.txt"
+done
+python3 tests/iphone/phototheque.py "$data" "$work/essai_photos/essai.mp4" \
+  "Été l'essai 1.mp4" "Deuxième.mp4" "Été l'essai 1.mp4" "Deuxième.mp4"
+xcrun simctl openurl "$udid" photos-redirect:// && sleep 12
+xcrun simctl io "$udid" screenshot "$captures/photos.png"
+
+# 2. La vraie demande d'autorisation d'iOS, photographiée. En dernier : sans réponse, elle reste affichée.
+xcrun simctl privacy "$udid" reset photos-add org.python.iOSTestbed
 run --alerte | while IFS= read -r line; do
   echo "$line"
   case "$line" in *"Test Case"*started*)
     (sleep 10; xcrun simctl io "$udid" screenshot "$captures/alerte.png") & ;;
   esac
 done
-
-# 2. Le droit d'ajouter, sans le droit de lire : comme sur l'iPhone.
-xcrun simctl privacy "$udid" grant photos-add org.python.iOSTestbed
-run | tee "$work/sortie.txt"
-grep -q PHOTOS_OK "$work/sortie.txt"
-xcrun simctl openurl "$udid" photos-redirect:// && sleep 12
-xcrun simctl io "$udid" screenshot "$captures/photos.png"
-find "$data/Media/DCIM" -type f
-python3 tests/iphone/phototheque.py "$data" "$work/essai_photos/essai.mp4" \
-  "Été l'essai 1.mp4" "Deuxième.mp4"

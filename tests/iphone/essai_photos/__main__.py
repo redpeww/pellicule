@@ -14,6 +14,8 @@ sys.path.insert(0, str(HERE))
 import pellicule as p  # noqa: E402
 
 photos = p.Photos()
+if "--installe" in sys.argv:  # simctl ne donne un droit qu'à une app déjà installée
+    sys.exit(0)
 if "--alerte" in sys.argv:
     # Laisse le temps à run.sh de photographier la demande d'autorisation.
     print("Accès Photos avant la demande :", photos.status())
