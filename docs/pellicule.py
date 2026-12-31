@@ -26,7 +26,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "2.0.1"
+VERSION = "2.0.0"
 LEVEL = 2  # ce que l'écran peut demander : 2 = MP3 et liens de tous les sites
 HOME = Path(os.environ.get("PELLICULE_HOME") or Path.home() / "Documents" / "Pellicule")
 LIB = HOME / "moteur"
@@ -386,8 +386,6 @@ EXPLANATIONS = (
 )
 # Hors de YouTube, ces explications passent avant les autres.
 ELSEWHERE = (
-    (r"used for piracy", "La vidéo est chez un hébergeur connu pour les copies pirates. Pellicule ne le prend pas en charge.", False),
-    (r"unreadable player", "Pellicule ne sait pas lire le lecteur intégré à cette page.", False),
     (r"unsupported url|no video|not a video|requested format", "Aucune vidéo à télécharger sur cette page.", False),
     (r"log.?in|logged.in|sign.in|authenti|cookies|not authorized|protected tweet",
      "{site} demande un compte pour voir cette vidéo. Pellicule n'en utilise pas.", True),
@@ -541,14 +539,9 @@ def dig(ydl, url, deep=True):
     players = [src for src in re.findall(r"""<iframe[^>]+?src=["']([^"']+)""", page, re.I)
                if not re.search(r"googletagmanager|doubleclick|googlesyndication|recaptcha", src)]
     title = re.search(r"<title[^>]*>([^<]+)", page, re.I)
-    quiet, refusal = ydl.params["logger"], ""
     for address in dict.fromkeys([*files[:3], *players[:5]]):
         full = urllib.parse.urljoin(url, address)
-        quiet.last = ""
         found = search(ydl, full)
-        if "used for piracy" in quiet.last:  # yt-dlp écarte cet hébergeur, on n'insiste pas
-            refusal = quiet.last
-            continue
         if not found and address in players and deep:
             try:
                 found = dig(ydl, full, deep=False)
@@ -559,8 +552,6 @@ def dig(ydl, url, deep=True):
                 info["title"] = title[1].strip()
         if found:
             return found
-    if deep and (refusal or players):
-        raise RuntimeError(refusal or "unreadable player")
     return []
 
 
@@ -608,9 +599,6 @@ def fetch_videos(yt_dlp, job, clients):
                 ydl.params["outtmpl"]["default"] = str(job.folder / f"{key}.%(ext)s")
                 ydl.process_info(info)
             except Exception as exc:  # les autres vidéos du lien ont quand même leur chance
-                if not is_youtube(job.link) and re.search(r"HTTP Error 4(04|10)", str(exc)):
-                    exc = Problem("La page annonce un fichier vidéo qui n'existe pas. La vraie vidéo est peut-être "
-                                  "dans un lecteur que Pellicule ne sait pas lire.")
                 failures.append(exc)
                 continue
             result = next((f for f in sorted(job.folder.glob(f"{key}.*"))

@@ -36,7 +36,7 @@ yt-dlp vient de PyPI. L'empreinte SHA-256 publiée par PyPI est vérifiée pour 
 
 - 1080p au maximum.
 - Rien de privé, de payant ou de soumis à une limite d'âge, ni de directs en cours. Instagram et X exigent parfois un compte, même pour une vidéo publique.
-- Pas de services protégés contre la copie (Netflix, Disney+…). Certains sites refusent les téléchargements automatiques. Les hébergeurs de copies pirates ne sont pas pris en charge.
+- Pas de services protégés contre la copie (Netflix, Disney+…). Certains sites refusent les téléchargements automatiques.
 - 10 vidéos au maximum par lien.
 - Il faut rester dans a-Shell pendant le téléchargement. S'il est interrompu, relancer le même lien le reprend.
 

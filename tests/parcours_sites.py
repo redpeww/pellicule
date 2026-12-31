@@ -38,9 +38,6 @@ PAGES = {
     "lecteurs": '<title>Deux lecteurs</title><iframe src="/en-panne"></iframe><iframe src="/integre"></iframe>',
     "dossier/relatif": '<title>Relatif</title><script>play({file: "../h264.mp4"})</script>',
     "piege": '<title>Pi&#27;]52;c;cGllZ2U=&#7;ge&#27;[2J</title><video src="/h264.mp4"></video>',
-    "lecteur-inconnu": '<title>Lecteur maison</title><iframe src="/texte"></iframe>',
-    "hebergeur": '<title>Copie</title><iframe src="https://dood.to/e/5s1wmbdacezb"></iframe>',
-    "disparue": '<title>Disparue</title><video src="/absente.mp4"></video>',
     "texte": "<title>Rien</title><p>Pas de vidéo ici.</p>",
 }
 
@@ -159,9 +156,6 @@ CASES = [  # page, options, fichier attendu, contenu attendu, ou message d'erreu
     ("lecteurs", [], "videos/Deux lecteurs.mp4", PHOTOS),
     ("dossier/relatif", [], "videos/Relatif.mp4", PHOTOS),
     ("piege", [], "videos/Pi ]52;c;cGllZ2U= ge [2J.mp4", PHOTOS),
-    ("lecteur-inconnu", [], None, "ne sait pas lire le lecteur intégré"),
-    ("hebergeur", [], None, "hébergeur connu pour les copies pirates"),
-    ("disparue", [], None, "annonce un fichier vidéo qui n'existe pas"),
     ("texte", [], None, "Aucune vidéo à télécharger sur cette page"),
     ("nulle-part", [], None, "Vidéo introuvable"),
 ]
